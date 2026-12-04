@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-04T12:05:53.936Z",
+  "updated_at": "2026-12-04T12:12:27.474Z",
   "packs": [
     {
       "id": "pack_monthly_new",
@@ -25,6 +25,18 @@
       "name": "香港 Tier A 官方營養表連鎖全量菜單",
       "version": 1,
       "file": "pack_03_hk_chains_a.json"
+    },
+    {
+      "id": "pack_04_hk_chains_b",
+      "name": "香港 Tier B（譚仔拼碗/壽司郎/元氣/薩莉亞/KFC/茶飲）",
+      "version": 1,
+      "file": "pack_04_hk_chains_b.json"
+    },
+    {
+      "id": "pack_05_hk_chains_c",
+      "name": "香港 Tier C（快餐擴充/太興敏華/兩餸飯/點心糖水）",
+      "version": 1,
+      "file": "pack_05_hk_chains_c.json"
     }
   ]
 }
