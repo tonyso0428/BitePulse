@@ -13,7 +13,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Card } from '@/src/components/Card';
-import { getDistinctBrands, searchFoods, toggleFoodPinned } from '@/src/db/database';
+import {
+  getDistinctBrands,
+  getTotalFoodCount,
+  searchFoods,
+  toggleFoodPinned,
+} from '@/src/db/database';
 import { getLocalizedFoodName } from '@/src/i18n';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
@@ -40,16 +45,19 @@ export default function FoodLibraryScreen() {
   const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
   const [brands, setBrands] = useState<string[]>([]);
   const [foods, setFoods] = useState<FoodItem[]>([]);
+  const [totalCount, setTotalCount] = useState<number>(0);
   const [lastLoggedId, setLastLoggedId] = useState<string | null>(null);
   const [lastAppliedPresetId, setLastAppliedPresetId] = useState<string | null>(null);
 
   const loadFoods = useCallback(async () => {
-    const [brandList, foodList] = await Promise.all([
+    const [brandList, foodList, count] = await Promise.all([
       getDistinctBrands(),
       searchFoods({ query, brand: selectedBrand }),
+      getTotalFoodCount(),
     ]);
     setBrands(brandList);
     setFoods(foodList);
+    setTotalCount(count);
   }, [query, selectedBrand]);
 
   useEffect(() => {
@@ -84,7 +92,12 @@ export default function FoodLibraryScreen() {
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <View style={styles.container}>
         <View style={styles.headerRow}>
-          <Text style={styles.pageTitle}>{t('food.title')}</Text>
+          <View>
+            <Text style={styles.pageTitle}>{t('food.title')}</Text>
+            {totalCount > 0 && (
+              <Text style={styles.countSub}>本地已收錄 {totalCount} 項（FTS5 秒搜）</Text>
+            )}
+          </View>
           <View style={styles.actionRow}>
             <Pressable
               style={styles.aiIconBtn}
@@ -251,6 +264,22 @@ export default function FoodLibraryScreen() {
                       {item.serving_label} ({item.serving_grams}g)
                     </Text>
                     <View style={styles.macroPillRow}>
+                      <Text
+                        style={[
+                          styles.tierBadge,
+                          item.confidence_tier === 'L1'
+                            ? styles.tierL1
+                            : item.confidence_tier === 'L2'
+                            ? styles.tierL2
+                            : styles.tierL3,
+                        ]}
+                      >
+                        {item.confidence_tier === 'L1'
+                          ? 'L1 官方'
+                          : item.confidence_tier === 'L2'
+                          ? 'L2 標準'
+                          : 'L3 估算'}
+                      </Text>
                       <Text style={styles.macroTag}>P {item.protein}g</Text>
                       <Text style={styles.macroTag}>C {item.carbs}g</Text>
                       <Text style={styles.macroTag}>F {item.fat}g</Text>
@@ -320,6 +349,11 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 20,
       fontWeight: '800',
       color: colors.textPrimary,
+    },
+    countSub: {
+      fontSize: 11,
+      color: colors.textMuted,
+      marginTop: 2,
     },
     actionRow: {
       flexDirection: 'row',
@@ -535,6 +569,25 @@ const createStyles = (colors: ThemeColors) =>
       paddingHorizontal: 6,
       paddingVertical: 2,
       borderRadius: 6,
+    },
+    tierBadge: {
+      fontSize: 10,
+      fontWeight: '700',
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 6,
+    },
+    tierL1: {
+      backgroundColor: colors.primaryLight,
+      color: colors.primaryDark,
+    },
+    tierL2: {
+      backgroundColor: colors.proteinBg,
+      color: colors.protein,
+    },
+    tierL3: {
+      backgroundColor: colors.accentLight,
+      color: colors.accent,
     },
     highSodiumTag: {
       backgroundColor: colors.dangerBg,

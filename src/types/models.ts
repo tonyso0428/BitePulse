@@ -20,7 +20,9 @@ export type WorkoutCalorieRatio = number;
 
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 
-export type FoodSource = 'seed_hk' | 'custom' | 'open_food_facts' | 'ai_estimate' | 'ocr';
+export type FoodSource = 'seed_hk' | 'custom' | 'open_food_facts' | 'ai_estimate' | 'ocr' | 'data_pack';
+
+export type ConfidenceTier = 'L1' | 'L2' | 'L3';
 
 export type UnitMode = 'serving' | 'grams';
 
@@ -87,6 +89,8 @@ export interface FoodItem {
   is_one_off: number; // 0 | 1
   use_count: number;
   source: FoodSource;
+  confidence_tier: ConfidenceTier;
+  source_ref: string | null;
   created_at: string;
   updated_at: string;
 }

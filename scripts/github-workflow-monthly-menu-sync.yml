@@ -1,0 +1,42 @@
+name: Monthly HK Menu AI Sync
+
+on:
+  schedule:
+    # 每月 1 号香港时间上午 10:00 (UTC 02:00) 自动巡检
+    - cron: '0 2 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync-hk-new-menus:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run AI menu discovery & nutrition validation
+        env:
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+          DASHSCOPE_BASE_URL: ${{ vars.DASHSCOPE_BASE_URL || 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' }}
+          DASHSCOPE_MODEL: ${{ vars.DASHSCOPE_MODEL || 'qwen3.8-flash' }}
+        run: node scripts/auto-update-menu.mjs
+
+      - name: Create Pull Request for human review
+        uses: peter-evans/create-pull-request@v7
+        with:
+          commit-message: 'chore(data): add monthly HK chain new menu items via AI sync'
+          branch: bot/monthly-hk-menu-sync
+          title: '🍔 [AI 巡檢] 本月香港連鎖餐廳新品營養數據包更新'
+          body: |
+            本 PR 由 **GitHub Actions + 阿里雲百煉 (`qwen3.8-flash`)** 自動巡檢生成，所有條目均已通過能量守恆（`4P + 4C + 9F ≈ kcal`）與去重質檢。
+
+            - 請檢視 `data/packs/pack_monthly_new.json` 新增條目是否合理
+            - 點擊 **Merge** 後，手機端 BitePulse 即可在 **設定 → 雲端食物庫熱更新** 一鍵增量拉取，無需重新打包 APK！

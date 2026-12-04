@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Pressable,
   ScrollView,
@@ -14,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { Card } from '@/src/components/Card';
 import { exportAllDataAsJson, importAllDataFromJson } from '@/src/db/database';
+import { syncRemoteFoodPacks } from '@/src/services/packUpdater';
 import { calculateDailyTargets } from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
@@ -89,6 +91,10 @@ export default function SettingsScreen() {
   const [showImportBox, setShowImportBox] = useState(false);
   const [importJson, setImportJson] = useState('');
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
+
+  // 云端食物库热更新状态
+  const [syncingPacks, setSyncingPacks] = useState(false);
+  const [packSyncStatus, setPackSyncStatus] = useState<string | null>(null);
 
   // AI 引擎与 API Key 状态
   const [aiProvider, setAiProvider] = useState<AIProvider>(profile?.ai_provider ?? 'qwen_intl');
@@ -179,6 +185,21 @@ export default function SettingsScreen() {
     });
     setKeySavedNotice(true);
     setTimeout(() => setKeySavedNotice(false), 1800);
+  };
+
+  const handleSyncFoodPacks = async () => {
+    setSyncingPacks(true);
+    try {
+      const summary = await syncRemoteFoodPacks();
+      setPackSyncStatus(summary.message);
+    } catch (err) {
+      Alert.alert(
+        '更新失敗',
+        err instanceof Error ? err.message : '無法連線至雲端食物庫，請稍後重試。'
+      );
+    } finally {
+      setSyncingPacks(false);
+    }
   };
 
   const handleExportBackup = async () => {
@@ -513,6 +534,26 @@ export default function SettingsScreen() {
               {keySavedNotice ? '✓ 已儲存 AI 引擎設定' : '儲存 AI 引擎設定'}
             </Text>
           </Pressable>
+        </Card>
+
+        {/* 云端食物库热更新（免重装 APK） */}
+        <Card style={styles.sectionCard}>
+          <Text style={styles.cardTitle}>雲端食物庫熱更新（免重裝 APK）</Text>
+          <Text style={styles.fieldLabel}>
+            從 GitHub 倉庫自動檢查並增量下載最新的香港連鎖餐廳新品數據包
+          </Text>
+          <Pressable
+            style={[styles.saveProfileBtn, syncingPacks && { opacity: 0.7 }]}
+            onPress={handleSyncFoodPacks}
+            disabled={syncingPacks}
+          >
+            {syncingPacks ? (
+              <ActivityIndicator color={colors.textInverse} />
+            ) : (
+              <Text style={styles.saveProfileBtnText}>檢查並同步最新餐廳食物庫</Text>
+            )}
+          </Pressable>
+          {packSyncStatus && <Text style={styles.backupStatus}>{packSyncStatus}</Text>}
         </Card>
 
         {/* JSON 一键备份与恢复 */}
