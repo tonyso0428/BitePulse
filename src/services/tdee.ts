@@ -183,3 +183,91 @@ export function calculateWeightMovingAverage(logs: WeightLog[]): WeightTrendPoin
     };
   });
 }
+
+export interface AdaptiveTDEEResult {
+  ready: boolean;
+  estimatedTdee: number;
+  formulaTdee: number;
+  deltaFromFormula: number;
+  avgDailyIntake: number;
+  weightDeltaKg: number;
+  spanDays: number;
+  loggedFoodDays: number;
+  reason: string;
+}
+
+/**
+ * 自适应真实 TDEE（对标 MacroFactor 核心算法）
+ * 原理：真实日均消耗 = 区间日均热量摄入 - (趋势体重变化 kg × 7700 kcal / 跨度天数)
+ * - 至少需要 7 天有效饮食记录，且体重趋势跨度 ≥ 7 天，否则返回保守提示
+ * - 对单次结果做合理边界钳制（相对公式 TDEE 最多浮动 ±600 kcal），防止极端误录导致漂移
+ */
+export function calculateAdaptiveTDEE(params: {
+  dailyIntakeRows: Array<{ log_date: string; calories: number }>;
+  weightTrend: WeightTrendPoint[];
+  formulaTdee: number;
+}): AdaptiveTDEEResult {
+  const { dailyIntakeRows, weightTrend, formulaTdee } = params;
+  const loggedFoodDays = dailyIntakeRows.length;
+
+  if (loggedFoodDays < 7 || weightTrend.length < 3) {
+    return {
+      ready: false,
+      estimatedTdee: formulaTdee,
+      formulaTdee,
+      deltaFromFormula: 0,
+      avgDailyIntake: 0,
+      weightDeltaKg: 0,
+      spanDays: 0,
+      loggedFoodDays,
+      reason: `需累計至少 7 天飲食與連續體重記錄以啟用自適應算法（目前飲食 ${loggedFoodDays}/7 天、體重 ${weightTrend.length} 筆）。`,
+    };
+  }
+
+  const recentTrend = weightTrend.slice(-28);
+  const firstPoint = recentTrend[0];
+  const lastPoint = recentTrend[recentTrend.length - 1];
+
+  const msPerDay = 24 * 60 * 60 * 1000;
+  const spanDays = Math.round(
+    (new Date(lastPoint.log_date).getTime() - new Date(firstPoint.log_date).getTime()) / msPerDay
+  );
+
+  if (spanDays < 7) {
+    return {
+      ready: false,
+      estimatedTdee: formulaTdee,
+      formulaTdee,
+      deltaFromFormula: 0,
+      avgDailyIntake: 0,
+      weightDeltaKg: 0,
+      spanDays,
+      loggedFoodDays,
+      reason: `體重記錄時間跨度需達 7 天以上才可過濾水分波動（目前跨度 ${spanDays} 天）。`,
+    };
+  }
+
+  const avgDailyIntake = Math.round(
+    dailyIntakeRows.reduce((sum, r) => sum + r.calories, 0) / loggedFoodDays
+  );
+  const weightDeltaKg = Math.round((lastPoint.moving_avg_7d - firstPoint.moving_avg_7d) * 100) / 100;
+  const dailyEnergyImbalance = (weightDeltaKg * 7700) / spanDays;
+
+  const rawAdaptive = Math.round(avgDailyIntake - dailyEnergyImbalance);
+  const clampedAdaptive = Math.max(
+    formulaTdee - 600,
+    Math.min(formulaTdee + 600, rawAdaptive)
+  );
+
+  return {
+    ready: true,
+    estimatedTdee: clampedAdaptive,
+    formulaTdee,
+    deltaFromFormula: clampedAdaptive - formulaTdee,
+    avgDailyIntake,
+    weightDeltaKg,
+    spanDays,
+    loggedFoodDays,
+    reason: `基於近 ${spanDays} 天體重趨勢（${weightDeltaKg >= 0 ? '+' : ''}${weightDeltaKg} kg）與 ${loggedFoodDays} 天真實攝取反推`,
+  };
+}

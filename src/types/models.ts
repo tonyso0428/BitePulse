@@ -137,3 +137,36 @@ export interface DailyNutritionTarget extends NutritionFacts {
   base_calories: number;
   workout_bonus_calories: number;
 }
+
+export interface WaterLog {
+  id: string;
+  log_date: string; // YYYY-MM-DD
+  amount_ml: number;
+  created_at: string;
+}
+
+export interface MealPresetItem {
+  food_id: string | null;
+  food_name_snapshot: string;
+  brand_snapshot: string | null;
+  quantity: number;
+  unit_mode: UnitMode;
+  serving_label: string;
+  serving_grams: number;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  fiber: number;
+  sodium: number;
+  sugar: number;
+}
+
+export interface MealPreset {
+  id: string;
+  name: string;
+  items_json: string;
+  total_calories: number;
+  use_count: number;
+  created_at: string;
+}

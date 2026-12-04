@@ -4,9 +4,12 @@ import { buildFoodSearchKey, matchesSearchQuery } from '@/src/services/search';
 import {
   FoodItem,
   FoodLog,
+  MealPreset,
+  MealPresetItem,
   MealType,
   UnitMode,
   UserProfile,
+  WaterLog,
   WeightLog,
   WorkoutLog,
 } from '@/src/types/models';
@@ -130,6 +133,24 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
     );
 
     CREATE INDEX IF NOT EXISTS idx_weight_logs_date ON weight_logs(log_date);
+
+    CREATE TABLE IF NOT EXISTS water_logs (
+      id TEXT PRIMARY KEY,
+      log_date TEXT NOT NULL,
+      amount_ml INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_water_logs_date ON water_logs(log_date);
+
+    CREATE TABLE IF NOT EXISTS meal_presets (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      items_json TEXT NOT NULL,
+      total_calories REAL NOT NULL DEFAULT 0,
+      use_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
   `);
 
   const now = new Date().toISOString();
@@ -565,17 +586,22 @@ export interface BackupPayload {
   food_logs: FoodLog[];
   workout_logs: WorkoutLog[];
   weight_logs: WeightLog[];
+  water_logs?: WaterLog[];
+  meal_presets?: MealPreset[];
 }
 
 export async function exportAllDataAsJson(): Promise<string> {
   const db = await getDatabase();
-  const [profile, foods, foodLogs, workoutLogs, weightLogs] = await Promise.all([
-    db.getFirstAsync<UserProfile>('SELECT * FROM user_profile WHERE id = 1'),
-    db.getAllAsync<FoodItem>("SELECT * FROM foods WHERE source != 'seed_hk'"),
-    db.getAllAsync<FoodLog>('SELECT * FROM food_logs ORDER BY log_date ASC'),
-    db.getAllAsync<WorkoutLog>('SELECT * FROM workout_logs ORDER BY log_date ASC'),
-    db.getAllAsync<WeightLog>('SELECT * FROM weight_logs ORDER BY log_date ASC'),
-  ]);
+  const [profile, foods, foodLogs, workoutLogs, weightLogs, waterLogs, mealPresets] =
+    await Promise.all([
+      db.getFirstAsync<UserProfile>('SELECT * FROM user_profile WHERE id = 1'),
+      db.getAllAsync<FoodItem>("SELECT * FROM foods WHERE source != 'seed_hk'"),
+      db.getAllAsync<FoodLog>('SELECT * FROM food_logs ORDER BY log_date ASC'),
+      db.getAllAsync<WorkoutLog>('SELECT * FROM workout_logs ORDER BY log_date ASC'),
+      db.getAllAsync<WeightLog>('SELECT * FROM weight_logs ORDER BY log_date ASC'),
+      db.getAllAsync<WaterLog>('SELECT * FROM water_logs ORDER BY log_date ASC'),
+      db.getAllAsync<MealPreset>('SELECT * FROM meal_presets ORDER BY use_count DESC'),
+    ]);
 
   const payload: BackupPayload = {
     schema_version: 1,
@@ -588,6 +614,8 @@ export async function exportAllDataAsJson(): Promise<string> {
     food_logs: foodLogs,
     workout_logs: workoutLogs,
     weight_logs: weightLogs,
+    water_logs: waterLogs,
+    meal_presets: mealPresets,
   };
 
   return JSON.stringify(payload, null, 2);
@@ -727,6 +755,22 @@ export async function importAllDataFromJson(jsonText: string): Promise<{
         [wt.id, wt.log_date, wt.weight_kg, wt.body_fat_pct ?? null, wt.note ?? null, wt.created_at]
       );
     }
+
+    for (const w of parsed.water_logs ?? []) {
+      await db.runAsync(
+        `INSERT OR REPLACE INTO water_logs (id, log_date, amount_ml, created_at)
+         VALUES (?, ?, ?, ?)`,
+        [w.id, w.log_date, w.amount_ml, w.created_at]
+      );
+    }
+
+    for (const mp of parsed.meal_presets ?? []) {
+      await db.runAsync(
+        `INSERT OR REPLACE INTO meal_presets (id, name, items_json, total_calories, use_count, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [mp.id, mp.name, mp.items_json, mp.total_calories, mp.use_count, mp.created_at]
+      );
+    }
   });
 
   return {
@@ -828,4 +872,171 @@ export async function getDateRangeStats(
     workoutDays: workoutSummary?.workout_days ?? 0,
     dailyBreakdown: dailyRows,
   };
+}
+
+// === Phase 3: 饮水打卡、组合餐模板与一键复制昨日餐次 ===
+
+export async function getWaterTotalByDate(logDate: string): Promise<number> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ total: number | null }>(
+    'SELECT SUM(amount_ml) as total FROM water_logs WHERE log_date = ?',
+    [logDate]
+  );
+  return Math.max(0, Math.round(row?.total ?? 0));
+}
+
+export async function addWaterLog(logDate: string, amountMl: number): Promise<number> {
+  const db = await getDatabase();
+  const current = await getWaterTotalByDate(logDate);
+  const clampedDelta = current + amountMl < 0 ? -current : amountMl;
+  if (clampedDelta === 0) return current;
+
+  const id = `water-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  await db.runAsync(
+    'INSERT INTO water_logs (id, log_date, amount_ml, created_at) VALUES (?, ?, ?, ?)',
+    [id, logDate, clampedDelta, new Date().toISOString()]
+  );
+  return Math.max(0, current + clampedDelta);
+}
+
+export async function copyMealLogsFromDate(
+  sourceDate: string,
+  targetDate: string,
+  mealType: MealType
+): Promise<number> {
+  const db = await getDatabase();
+  const sourceLogs = await db.getAllAsync<FoodLog>(
+    'SELECT * FROM food_logs WHERE log_date = ? AND meal_type = ? ORDER BY created_at ASC',
+    [sourceDate, mealType]
+  );
+  if (sourceLogs.length === 0) return 0;
+
+  const now = new Date().toISOString();
+  await db.withTransactionAsync(async () => {
+    for (const item of sourceLogs) {
+      const id = `flog-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      await db.runAsync(
+        `INSERT INTO food_logs (
+          id, log_date, meal_type, food_id, food_name_snapshot, brand_snapshot,
+          quantity, unit_mode, serving_label, serving_grams,
+          calories, protein, carbs, fat, fiber, sodium, sugar, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          targetDate,
+          mealType,
+          item.food_id,
+          item.food_name_snapshot,
+          item.brand_snapshot,
+          item.quantity,
+          item.unit_mode,
+          item.serving_label,
+          item.serving_grams,
+          item.calories,
+          item.protein,
+          item.carbs,
+          item.fat,
+          item.fiber,
+          item.sodium,
+          item.sugar,
+          now,
+        ]
+      );
+    }
+  });
+
+  return sourceLogs.length;
+}
+
+export async function getMealPresets(): Promise<MealPreset[]> {
+  const db = await getDatabase();
+  return db.getAllAsync<MealPreset>(
+    'SELECT * FROM meal_presets ORDER BY use_count DESC, created_at DESC'
+  );
+}
+
+export async function createMealPreset(
+  name: string,
+  items: MealPresetItem[]
+): Promise<MealPreset> {
+  const db = await getDatabase();
+  const id = `preset-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const now = new Date().toISOString();
+  const totalCalories = Math.round(items.reduce((sum, i) => sum + i.calories, 0));
+  const itemsJson = JSON.stringify(items);
+
+  await db.runAsync(
+    `INSERT INTO meal_presets (id, name, items_json, total_calories, use_count, created_at)
+     VALUES (?, ?, ?, ?, 0, ?)`,
+    [id, name.trim(), itemsJson, totalCalories, now]
+  );
+
+  return {
+    id,
+    name: name.trim(),
+    items_json: itemsJson,
+    total_calories: totalCalories,
+    use_count: 0,
+    created_at: now,
+  };
+}
+
+export async function applyMealPresetToDate(
+  presetId: string,
+  targetDate: string,
+  mealType: MealType
+): Promise<number> {
+  const db = await getDatabase();
+  const preset = await db.getFirstAsync<MealPreset>(
+    'SELECT * FROM meal_presets WHERE id = ?',
+    [presetId]
+  );
+  if (!preset) return 0;
+
+  const items = JSON.parse(preset.items_json) as MealPresetItem[];
+  if (!Array.isArray(items) || items.length === 0) return 0;
+
+  const now = new Date().toISOString();
+  await db.withTransactionAsync(async () => {
+    for (const item of items) {
+      const id = `flog-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      await db.runAsync(
+        `INSERT INTO food_logs (
+          id, log_date, meal_type, food_id, food_name_snapshot, brand_snapshot,
+          quantity, unit_mode, serving_label, serving_grams,
+          calories, protein, carbs, fat, fiber, sodium, sugar, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          targetDate,
+          mealType,
+          item.food_id,
+          item.food_name_snapshot,
+          item.brand_snapshot,
+          item.quantity,
+          item.unit_mode,
+          item.serving_label,
+          item.serving_grams,
+          item.calories,
+          item.protein,
+          item.carbs,
+          item.fat,
+          item.fiber,
+          item.sodium,
+          item.sugar,
+          now,
+        ]
+      );
+    }
+    await db.runAsync('UPDATE meal_presets SET use_count = use_count + 1 WHERE id = ?', [
+      presetId,
+    ]);
+  });
+
+  return items.length;
+}
+
+export async function deleteMealPreset(presetId: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM meal_presets WHERE id = ?', [presetId]);
 }
