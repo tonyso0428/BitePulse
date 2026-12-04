@@ -20,12 +20,14 @@ import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
 import {
   ActivityLevel,
+  AIProvider,
   AppLanguage,
   BiologicalSex,
   GoalType,
   ThemeMode,
   WorkoutCalorieRatio,
 } from '@/src/types/models';
+import { AI_PROVIDER_PRESETS } from '@/src/services/ai';
 
 const LANGUAGES: Array<{ code: AppLanguage; label: string }> = [
   { code: 'zh-HK', label: '繁體中文（香港）' },
@@ -85,8 +87,15 @@ export default function SettingsScreen() {
   const [importJson, setImportJson] = useState('');
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
 
-  // Gemini API Key 状态
-  const [geminiKey, setGeminiKey] = useState(profile?.gemini_api_key ?? '');
+  // AI 引擎与 API Key 状态
+  const [aiProvider, setAiProvider] = useState<AIProvider>(profile?.ai_provider ?? 'qwen_intl');
+  const [aiApiKey, setAiApiKey] = useState(
+    profile?.ai_api_key ?? profile?.gemini_api_key ?? ''
+  );
+  const [aiModel, setAiModel] = useState(
+    profile?.ai_model ?? AI_PROVIDER_PRESETS[profile?.ai_provider ?? 'qwen_intl'].defaultModel
+  );
+  const [aiBaseUrl, setAiBaseUrl] = useState(profile?.ai_base_url ?? '');
   const [showKeyText, setShowKeyText] = useState(false);
   const [keySavedNotice, setKeySavedNotice] = useState(false);
 
@@ -99,7 +108,11 @@ export default function SettingsScreen() {
     setTargetWeightStr(String(profile.target_weight_kg));
     setBodyFatStr(profile.body_fat_pct !== null ? String(profile.body_fat_pct) : '');
     setActivityLevel(profile.activity_level);
-    setGeminiKey(profile.gemini_api_key ?? '');
+    const provider = profile.ai_provider ?? 'qwen_intl';
+    setAiProvider(provider);
+    setAiApiKey(profile.ai_api_key ?? profile.gemini_api_key ?? '');
+    setAiModel(profile.ai_model ?? AI_PROVIDER_PRESETS[provider].defaultModel);
+    setAiBaseUrl(profile.ai_base_url ?? '');
   }, [profile]);
 
   const targets = useMemo(() => {
@@ -143,8 +156,23 @@ export default function SettingsScreen() {
     setTimeout(() => setSavedNotice(false), 1800);
   };
 
-  const handleSaveGeminiKey = async () => {
-    await patchProfile({ gemini_api_key: geminiKey.trim() || null });
+  const handleSelectProvider = (next: AIProvider) => {
+    setAiProvider(next);
+    setAiModel(AI_PROVIDER_PRESETS[next].defaultModel);
+    if (next !== 'custom_openai') {
+      setAiBaseUrl('');
+    }
+  };
+
+  const handleSaveAIConfig = async () => {
+    const cleanKey = aiApiKey.trim() || null;
+    await patchProfile({
+      ai_provider: aiProvider,
+      ai_api_key: cleanKey,
+      gemini_api_key: aiProvider === 'gemini' ? cleanKey : profile.gemini_api_key,
+      ai_model: aiModel.trim() || AI_PROVIDER_PRESETS[aiProvider].defaultModel,
+      ai_base_url: aiProvider === 'custom_openai' ? aiBaseUrl.trim() || null : null,
+    });
     setKeySavedNotice(true);
     setTimeout(() => setKeySavedNotice(false), 1800);
   };
@@ -354,27 +382,49 @@ export default function SettingsScreen() {
           </View>
         </Card>
 
-        {/* Google Gemini AI 引擎设定 */}
+        {/* 多引擎 AI 设定（支持阿里云百炼通义千问 / OpenAI 兼容 / Gemini） */}
         <Card style={styles.sectionCard}>
-          <Text style={styles.cardTitle}>Google Gemini AI 設定（Phase 2）</Text>
+          <Text style={styles.cardTitle}>AI 營養引擎設定（香港直連推薦阿里雲百煉）</Text>
+          <Text style={styles.fieldLabel}>選擇 AI 供應商</Text>
+          <View style={styles.chipRow}>
+            {(
+              ['qwen_intl', 'qwen_hk', 'qwen_cn', 'custom_openai', 'gemini'] as AIProvider[]
+            ).map((p) => {
+              const active = aiProvider === p;
+              return (
+                <Pressable
+                  key={p}
+                  style={[styles.chip, active && styles.chipActive]}
+                  onPress={() => handleSelectProvider(p)}
+                >
+                  <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                    {AI_PROVIDER_PRESETS[p].label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={styles.backupStatus}>{AI_PROVIDER_PRESETS[aiProvider].hint}</Text>
+
           <Text style={styles.fieldLabel}>
-            Gemini API Key（僅保存在本機 SQLite，匯出備份時會自動脫敏）
+            API Key（僅保存在本機 SQLite，匯出備份時自動脫敏）
           </Text>
           <View style={styles.keyInputRow}>
             <TextInput
               style={[styles.input, { flex: 1 }]}
-              value={geminiKey}
-              onChangeText={setGeminiKey}
-              placeholder="貼上 Google AI Studio API Key (AIza...)"
+              value={aiApiKey}
+              onChangeText={setAiApiKey}
+              placeholder={
+                aiProvider.startsWith('qwen')
+                  ? '貼上阿里雲百煉 API Key (sk-...)'
+                  : '貼上你的 API Key'
+              }
               placeholderTextColor={colors.textMuted}
               secureTextEntry={!showKeyText}
               autoCapitalize="none"
               autoCorrect={false}
             />
-            <Pressable
-              style={styles.eyeBtn}
-              onPress={() => setShowKeyText((v) => !v)}
-            >
+            <Pressable style={styles.eyeBtn} onPress={() => setShowKeyText((v) => !v)}>
               <Ionicons
                 name={showKeyText ? 'eye-off-outline' : 'eye-outline'}
                 size={18}
@@ -382,9 +432,52 @@ export default function SettingsScreen() {
               />
             </Pressable>
           </View>
-          <Pressable style={styles.saveProfileBtn} onPress={handleSaveGeminiKey}>
+
+          <Text style={styles.fieldLabel}>視覺模型名稱</Text>
+          <TextInput
+            style={styles.input}
+            value={aiModel}
+            onChangeText={setAiModel}
+            placeholder="例如：qwen-vl-max 或 qwen-vl-plus"
+            placeholderTextColor={colors.textMuted}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+
+          {aiProvider.startsWith('qwen') && (
+            <View style={[styles.chipRow, { marginTop: 8 }]}>
+              {['qwen-vl-max', 'qwen-vl-plus'].map((m) => (
+                <Pressable
+                  key={m}
+                  style={[styles.chip, aiModel === m && styles.chipActive]}
+                  onPress={() => setAiModel(m)}
+                >
+                  <Text style={[styles.chipText, aiModel === m && styles.chipTextActive]}>
+                    {m}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+
+          {aiProvider === 'custom_openai' && (
+            <>
+              <Text style={styles.fieldLabel}>自訂 Base URL</Text>
+              <TextInput
+                style={styles.input}
+                value={aiBaseUrl}
+                onChangeText={setAiBaseUrl}
+                placeholder="https://openrouter.ai/api/v1"
+                placeholderTextColor={colors.textMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </>
+          )}
+
+          <Pressable style={styles.saveProfileBtn} onPress={handleSaveAIConfig}>
             <Text style={styles.saveProfileBtnText}>
-              {keySavedNotice ? '✓ 已儲存 Gemini API Key' : '儲存 Gemini API Key'}
+              {keySavedNotice ? '✓ 已儲存 AI 引擎設定' : '儲存 AI 引擎設定'}
             </Text>
           </Pressable>
         </Card>

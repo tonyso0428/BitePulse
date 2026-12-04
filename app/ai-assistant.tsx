@@ -19,10 +19,13 @@ import { Card } from '@/src/components/Card';
 import { saveCustomFood } from '@/src/db/database';
 import {
   AIFoodEstimateResult,
-  analyzeMealPhoto,
-  estimateRestaurantDish,
-  ocrNutritionLabel,
-} from '@/src/services/gemini';
+  AI_PROVIDER_PRESETS,
+  analyzeMealPhotoUnified,
+  estimateRestaurantDishUnified,
+  hasConfiguredAIKey,
+  ocrNutritionLabelUnified,
+  resolveAIConfig,
+} from '@/src/services/ai';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
@@ -67,7 +70,9 @@ export default function AIAssistantScreen() {
   const [result, setResult] = useState<AIFoodEstimateResult | null>(null);
   const [saveToLibrary, setSaveToLibrary] = useState(true);
 
-  const apiKey = profile?.gemini_api_key?.trim() ?? '';
+  const aiReady = hasConfiguredAIKey(profile);
+  const activeConfig = resolveAIConfig(profile);
+  const providerLabel = AI_PROVIDER_PRESETS[activeConfig.provider].label;
 
   const pickImage = async (useCamera: boolean) => {
     try {
@@ -109,10 +114,10 @@ export default function AIAssistantScreen() {
   };
 
   const handleRunAI = async () => {
-    if (!apiKey) {
+    if (!aiReady) {
       Alert.alert(
-        '尚未設定 Gemini API Key',
-        '請先前往「設定」頁填入你的 Google AI Studio API Key（有免費額度）。'
+        '尚未設定 AI API Key',
+        '請先前往「設定」頁選擇阿里雲百煉（通義千問）並貼上你的 API Key。'
       );
       return;
     }
@@ -126,8 +131,8 @@ export default function AIAssistantScreen() {
           Alert.alert('請輸入菜品名稱', '例如：麥當勞新品脆辣雞腿飽 / 大快活咖喱牛腩飯走汁');
           return;
         }
-        const res = await estimateRestaurantDish({
-          apiKey,
+        const res = await estimateRestaurantDishUnified({
+          profile,
           dishQuery: dishQuery.trim(),
         });
         setResult(res);
@@ -138,16 +143,16 @@ export default function AIAssistantScreen() {
         }
         const res =
           mode === 'ocr'
-            ? await ocrNutritionLabel({
-                apiKey,
+            ? await ocrNutritionLabelUnified({
+                profile,
                 base64: imageBase64,
                 mimeType: imageMime,
                 productHint: [userHint.trim(), barcode.trim() ? `條碼:${barcode.trim()}` : '']
                   .filter(Boolean)
                   .join(' '),
               })
-            : await analyzeMealPhoto({
-                apiKey,
+            : await analyzeMealPhotoUnified({
+                profile,
                 base64: imageBase64,
                 mimeType: imageMime,
                 userHint,
@@ -157,7 +162,7 @@ export default function AIAssistantScreen() {
     } catch (err) {
       Alert.alert(
         'AI 分析失敗',
-        err instanceof Error ? err.message : '請檢查網絡連線與 Gemini API Key 是否有效。'
+        err instanceof Error ? err.message : '請檢查網絡連線與 API Key 是否有效。'
       );
     } finally {
       setLoading(false);
@@ -205,18 +210,22 @@ export default function AIAssistantScreen() {
         <Pressable onPress={() => router.back()} hitSlop={8}>
           <Ionicons name="arrow-back" size={22} color={colors.textPrimary} />
         </Pressable>
-        <Text style={styles.title}>Gemini AI 營養助手</Text>
+        <Text style={styles.title}>AI 營養助手</Text>
         <View style={{ width: 22 }} />
       </View>
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {!apiKey && (
+        {!aiReady ? (
           <Card style={styles.warningCard}>
-            <Text style={styles.warningTitle}>尚未設定 Gemini API Key</Text>
+            <Text style={styles.warningTitle}>尚未設定 AI API Key</Text>
             <Text style={styles.warningDesc}>
-              請前往「設定」頁貼上 Google AI Studio 免費 API Key 即可啟用拍照識餐、營養標籤 OCR 與新品估算。
+              請前往「設定」頁選擇「阿里雲百煉（通義千問）」並貼上 API Key（香港直連無限制）。
             </Text>
           </Card>
+        ) : (
+          <Text style={[styles.noteText, { marginBottom: Spacing.sm }]}>
+            當前引擎：{providerLabel} · {activeConfig.model}
+          </Text>
         )}
 
         {/* 三大 AI 模式切换 */}

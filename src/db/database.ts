@@ -46,6 +46,10 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
       language TEXT NOT NULL DEFAULT 'zh-HK',
       theme_mode TEXT NOT NULL DEFAULT 'system',
       gemini_api_key TEXT,
+      ai_provider TEXT NOT NULL DEFAULT 'qwen_intl',
+      ai_api_key TEXT,
+      ai_base_url TEXT,
+      ai_model TEXT,
       updated_at TEXT NOT NULL
     );
 
@@ -140,14 +144,29 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
   if (!profileCols.some((c) => c.name === 'gemini_api_key')) {
     await db.execAsync(`ALTER TABLE user_profile ADD COLUMN gemini_api_key TEXT`);
   }
+  if (!profileCols.some((c) => c.name === 'ai_provider')) {
+    await db.execAsync(
+      `ALTER TABLE user_profile ADD COLUMN ai_provider TEXT NOT NULL DEFAULT 'qwen_intl'`
+    );
+  }
+  if (!profileCols.some((c) => c.name === 'ai_api_key')) {
+    await db.execAsync(`ALTER TABLE user_profile ADD COLUMN ai_api_key TEXT`);
+  }
+  if (!profileCols.some((c) => c.name === 'ai_base_url')) {
+    await db.execAsync(`ALTER TABLE user_profile ADD COLUMN ai_base_url TEXT`);
+  }
+  if (!profileCols.some((c) => c.name === 'ai_model')) {
+    await db.execAsync(`ALTER TABLE user_profile ADD COLUMN ai_model TEXT`);
+  }
 
   // 初始化默认个人档案（若不存在）
   await db.runAsync(
     `INSERT OR IGNORE INTO user_profile (
       id, height_cm, birth_year, sex, current_weight_kg, target_weight_kg,
       body_fat_pct, activity_level, goal_type, workout_calorie_ratio,
-      daily_water_goal_ml, language, theme_mode, gemini_api_key, updated_at
-    ) VALUES (1, 172, 1995, 'male', 72, 66, NULL, 'light', 'cut', 0.5, 2000, 'zh-HK', 'system', NULL, ?)`,
+      daily_water_goal_ml, language, theme_mode, gemini_api_key,
+      ai_provider, ai_api_key, ai_base_url, ai_model, updated_at
+    ) VALUES (1, 172, 1995, 'male', 72, 66, NULL, 'light', 'cut', 0.5, 2000, 'zh-HK', 'system', NULL, 'qwen_intl', NULL, NULL, 'qwen-vl-max', ?)`,
     [now]
   );
 
@@ -235,7 +254,8 @@ export async function updateUserProfile(
       height_cm = ?, birth_year = ?, sex = ?,
       current_weight_kg = ?, target_weight_kg = ?, body_fat_pct = ?,
       activity_level = ?, goal_type = ?, workout_calorie_ratio = ?,
-      daily_water_goal_ml = ?, language = ?, theme_mode = ?, gemini_api_key = ?, updated_at = ?
+      daily_water_goal_ml = ?, language = ?, theme_mode = ?, gemini_api_key = ?,
+      ai_provider = ?, ai_api_key = ?, ai_base_url = ?, ai_model = ?, updated_at = ?
     WHERE id = 1`,
     [
       merged.height_cm,
@@ -251,6 +271,10 @@ export async function updateUserProfile(
       merged.language,
       merged.theme_mode ?? 'system',
       merged.gemini_api_key ?? null,
+      merged.ai_provider ?? 'qwen_intl',
+      merged.ai_api_key ?? null,
+      merged.ai_base_url ?? null,
+      merged.ai_model ?? null,
       merged.updated_at,
     ]
   );
@@ -552,7 +576,9 @@ export async function exportAllDataAsJson(): Promise<string> {
     schema_version: 1,
     exported_at: new Date().toISOString(),
     // 导出备份时脱敏，不把 API Key 写入明文备份
-    user_profile: profile ? { ...profile, gemini_api_key: null } : null,
+    user_profile: profile
+      ? { ...profile, gemini_api_key: null, ai_api_key: null }
+      : null,
     foods,
     food_logs: foodLogs,
     workout_logs: workoutLogs,
