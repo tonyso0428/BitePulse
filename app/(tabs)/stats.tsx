@@ -17,6 +17,7 @@ import { Card } from '@/src/components/Card';
 import { WeightTrendChart } from '@/src/components/WeightTrendChart';
 import { DateRangeStats, getDateRangeStats } from '@/src/db/database';
 import { generatePeriodCoachingUnified, hasConfiguredAIKey } from '@/src/services/ai';
+import { exportRecordsToExcel } from '@/src/services/excelExport';
 import {
   calculateAdaptiveTDEE,
   calculateDailyTargets,
@@ -53,6 +54,7 @@ export default function StatsScreen() {
   // AI 周期复盘状态
   const [coachingLoading, setCoachingLoading] = useState(false);
   const [coachingText, setCoachingText] = useState<string | null>(null);
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   const trendPoints = useMemo(() => calculateWeightMovingAverage(weightLogs), [weightLogs]);
   const latestTrend = trendPoints.length > 0 ? trendPoints[trendPoints.length - 1] : null;
@@ -116,6 +118,24 @@ export default function StatsScreen() {
     if (!Number.isFinite(val) || val < 25 || val > 250) return;
     await logWeight(val);
     setWeightInput('');
+  };
+
+  const handleExportRangeExcel = async () => {
+    setExportingExcel(true);
+    try {
+      await exportRecordsToExcel({
+        startDate,
+        endDate,
+        label: `${startDate}_to_${endDate}`,
+      });
+    } catch (err) {
+      Alert.alert(
+        '匯出 Excel 失敗',
+        err instanceof Error ? err.message : '無法產生 .xlsx 檔案，請重試。'
+      );
+    } finally {
+      setExportingExcel(false);
+    }
   };
 
   const handleGenerateCoaching = async () => {
@@ -297,6 +317,23 @@ export default function StatsScreen() {
               <>
                 <Ionicons name="sparkles" size={16} color={colors.textInverse} />
                 <Text style={styles.aiBtnText}>生成 AI 週期復盤與建議</Text>
+              </>
+            )}
+          </Pressable>
+
+          <Pressable
+            style={[styles.excelBtn, exportingExcel && { opacity: 0.7 }]}
+            onPress={handleExportRangeExcel}
+            disabled={exportingExcel}
+          >
+            {exportingExcel ? (
+              <ActivityIndicator color={colors.primaryDark} />
+            ) : (
+              <>
+                <Ionicons name="document-outline" size={16} color={colors.primaryDark} />
+                <Text style={styles.excelBtnText}>
+                  匯出此區間 Excel (.xlsx)
+                </Text>
               </>
             )}
           </Pressable>
@@ -516,6 +553,21 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 14,
       fontWeight: '700',
       color: colors.textInverse,
+    },
+    excelBtn: {
+      marginTop: 8,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      backgroundColor: colors.primaryLight,
+      borderRadius: Radius.md,
+      height: 42,
+    },
+    excelBtnText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.primaryDark,
     },
     coachingBox: {
       marginTop: Spacing.md,

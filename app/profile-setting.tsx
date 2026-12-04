@@ -16,10 +16,12 @@ import { useTranslation } from 'react-i18next';
 import { Card } from '@/src/components/Card';
 import { exportAllDataAsJson, importAllDataFromJson } from '@/src/db/database';
 import { AI_PROVIDER_PRESETS } from '@/src/services/ai';
+import { exportRecordsToExcel } from '@/src/services/excelExport';
 import { calculateDailyTargets } from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
+import { formatDateISO, shiftDateISO } from '@/src/utils/date';
 import {
   ActivityLevel,
   AIProvider,
@@ -191,6 +193,38 @@ export default function ProfileSettingDetailScreen() {
       ai_base_url: aiProvider === 'gemini' ? null : aiBaseUrl.trim() || null,
     });
     flashNotice('✓ AI 引擎設定已儲存');
+  };
+
+  const handleExportExcelPreset = async (mode: 'today' | '30d' | 'all') => {
+    try {
+      const today = formatDateISO();
+      if (mode === 'today') {
+        const res = await exportRecordsToExcel({
+          startDate: today,
+          endDate: today,
+          label: today,
+        });
+        flashNotice(`✓ 已匯出今日 Excel：${res.fileName}`);
+      } else if (mode === '30d') {
+        const start = shiftDateISO(today, -29);
+        const res = await exportRecordsToExcel({
+          startDate: start,
+          endDate: today,
+          label: `${start}_to_${today}`,
+        });
+        flashNotice(`✓ 已匯出近 30 天 Excel：${res.fileName}`);
+      } else {
+        const res = await exportRecordsToExcel({
+          label: `ALL_${today}`,
+        });
+        flashNotice(`✓ 已匯出全部紀錄 Excel：${res.fileName}`);
+      }
+    } catch (err) {
+      Alert.alert(
+        '匯出 Excel 失敗',
+        err instanceof Error ? err.message : '無法產生 .xlsx 檔案，請重試。'
+      );
+    }
   };
 
   const handleExportBackup = async () => {
@@ -579,44 +613,74 @@ export default function ProfileSettingDetailScreen() {
           </Card>
         )}
 
-        {/* 4. 本地備份與還原 */}
+        {/* 4. 本地備份與還原 + Excel (.xlsx) 匯出 */}
         {section === 'backup' && (
-          <Card style={styles.card}>
-            <Text style={styles.aboutText}>
-              BitePulse 採用本地優先（Local-First）SQLite 架構，所有飲食、運動、體重、飲水與自訂套餐均保存在你的手機本機。建議定期匯出 JSON 備份。
-            </Text>
-            <View style={styles.backupBtnRow}>
-              <Pressable style={styles.exportBtn} onPress={handleExportBackup}>
-                <Ionicons name="share-outline" size={16} color={colors.textInverse} />
-                <Text style={styles.exportBtnText}>匯出 JSON 備份</Text>
-              </Pressable>
-              <Pressable
-                style={styles.importToggleBtn}
-                onPress={() => setShowImportBox((v) => !v)}
-              >
-                <Ionicons name="download-outline" size={16} color={colors.primaryDark} />
-                <Text style={styles.importToggleText}>從 JSON 還原</Text>
-              </Pressable>
-            </View>
-
-            {showImportBox && (
-              <View style={{ marginTop: Spacing.md }}>
-                <TextInput
-                  style={styles.jsonTextarea}
-                  multiline
-                  numberOfLines={6}
-                  value={importJson}
-                  onChangeText={setImportJson}
-                  placeholder="在此貼上先前匯出的 BitePulse JSON 備份內容..."
-                  placeholderTextColor={colors.textMuted}
-                  textAlignVertical="top"
-                />
-                <Pressable style={styles.primaryBtn} onPress={handleImportBackup}>
-                  <Text style={styles.primaryBtnText}>確認覆蓋並還原資料</Text>
+          <>
+            <Card style={styles.card}>
+              <Text style={styles.aboutSubheading}>匯出 Excel 試算表 (.xlsx)</Text>
+              <Text style={styles.aboutText}>
+                自動產生包含「每日彙總 / 飲食明細 / 運動明細 / 體重記錄」4 張工作表的標準 Excel 檔案，方便導入電腦或其他工具長期分析。
+              </Text>
+              <View style={[styles.chipRow, { marginTop: Spacing.md }]}>
+                <Pressable
+                  style={styles.secondaryBtn}
+                  onPress={() => handleExportExcelPreset('today')}
+                >
+                  <Text style={styles.secondaryBtnText}>匯出今日 (.xlsx)</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.secondaryBtn}
+                  onPress={() => handleExportExcelPreset('30d')}
+                >
+                  <Text style={styles.secondaryBtnText}>匯出近 30 天 (.xlsx)</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.secondaryBtn}
+                  onPress={() => handleExportExcelPreset('all')}
+                >
+                  <Text style={styles.secondaryBtnText}>匯出全部 (.xlsx)</Text>
                 </Pressable>
               </View>
-            )}
-          </Card>
+            </Card>
+
+            <Card style={styles.card}>
+              <Text style={styles.aboutSubheading}>完整 JSON 備份與還原</Text>
+              <Text style={styles.aboutText}>
+                BitePulse 採用本地優先（Local-First）SQLite 架構，所有飲食、運動、體重、飲水與自訂套餐均保存在你的手機本機。建議定期匯出 JSON 備份。
+              </Text>
+              <View style={styles.backupBtnRow}>
+                <Pressable style={styles.exportBtn} onPress={handleExportBackup}>
+                  <Ionicons name="share-outline" size={16} color={colors.textInverse} />
+                  <Text style={styles.exportBtnText}>匯出 JSON 備份</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.importToggleBtn}
+                  onPress={() => setShowImportBox((v) => !v)}
+                >
+                  <Ionicons name="download-outline" size={16} color={colors.primaryDark} />
+                  <Text style={styles.importToggleText}>從 JSON 還原</Text>
+                </Pressable>
+              </View>
+
+              {showImportBox && (
+                <View style={{ marginTop: Spacing.md }}>
+                  <TextInput
+                    style={styles.jsonTextarea}
+                    multiline
+                    numberOfLines={6}
+                    value={importJson}
+                    onChangeText={setImportJson}
+                    placeholder="在此貼上先前匯出的 BitePulse JSON 備份內容..."
+                    placeholderTextColor={colors.textMuted}
+                    textAlignVertical="top"
+                  />
+                  <Pressable style={styles.primaryBtn} onPress={handleImportBackup}>
+                    <Text style={styles.primaryBtnText}>確認覆蓋並還原資料</Text>
+                  </Pressable>
+                </View>
+              )}
+            </Card>
+          </>
         )}
 
         {/* 5. 關於與數據來源 */}

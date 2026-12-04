@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -43,6 +43,7 @@ export default function AIAssistantScreen() {
     mode?: string;
     barcode?: string;
     query?: string;
+    autoCamera?: string;
   }>();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -70,17 +71,62 @@ export default function AIAssistantScreen() {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<AIFoodEstimateResult | null>(null);
   const [saveToLibrary, setSaveToLibrary] = useState(true);
+  const autoLaunchedRef = useRef(false);
 
   const aiReady = hasConfiguredAIKey(profile);
   const activeConfig = resolveAIConfig(profile);
   const providerLabel = AI_PROVIDER_PRESETS[activeConfig.provider].label;
 
-  const pickImage = async (useCamera: boolean) => {
+  const runAnalysisWithImage = async (
+    base64: string,
+    mimeType: string,
+    targetMode: AIMode
+  ) => {
+    if (!aiReady) {
+      Alert.alert(
+        '尚未設定 AI API Key',
+        '請先前往「個人 → AI 營養引擎設定」貼上你的 API Key。'
+      );
+      return;
+    }
+
+    setLoading(true);
+    setResult(null);
+    try {
+      const res =
+        targetMode === 'ocr'
+          ? await ocrNutritionLabelUnified({
+              profile,
+              base64,
+              mimeType,
+              productHint: [userHint.trim(), barcode.trim() ? `條碼:${barcode.trim()}` : '']
+                .filter(Boolean)
+                .join(' '),
+            })
+          : await analyzeMealPhotoUnified({
+              profile,
+              base64,
+              mimeType,
+              userHint,
+            });
+      setResult(res);
+    } catch (err) {
+      Alert.alert(
+        'AI 分析失敗',
+        err instanceof Error ? err.message : '請檢查網絡連線與 API Key 是否有效。'
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const pickImage = async (useCamera: boolean, autoAnalyze = false, backOnCancel = false) => {
     try {
       if (useCamera) {
         const perm = await ImagePicker.requestCameraPermissionsAsync();
         if (!perm.granted) {
           Alert.alert('需要相機權限', '請允許 BitePulse 存取相機以拍攝餐點或營養標籤。');
+          if (backOnCancel) router.back();
           return;
         }
       } else {
@@ -101,7 +147,10 @@ export default function AIAssistantScreen() {
             quality: 0.85,
           });
 
-      if (pickerResult.canceled || !pickerResult.assets?.[0]) return;
+      if (pickerResult.canceled || !pickerResult.assets?.[0]) {
+        if (backOnCancel) router.back();
+        return;
+      }
       const asset = pickerResult.assets[0];
 
       // 自动缩放高像素原图至宽度 <= 1024px，加快视觉模型识别速度并节省 Token
@@ -112,14 +161,29 @@ export default function AIAssistantScreen() {
         base64: true,
       });
 
+      const b64 = manipulated.base64 ?? null;
       setImageUri(manipulated.uri);
-      setImageBase64(manipulated.base64 ?? null);
+      setImageBase64(b64);
       setImageMime('image/jpeg');
       setResult(null);
+
+      if (autoAnalyze && b64 && aiReady) {
+        await runAnalysisWithImage(b64, 'image/jpeg', initialMode);
+      }
     } catch {
       Alert.alert('讀取圖片失敗', '請重試選取或拍攝圖片。');
+      if (backOnCancel) router.back();
     }
   };
+
+  // 从首页点击「AI 拍照識餐」或「營養標籤 OCR」时直接拉起相机，拍完自动分析
+  useEffect(() => {
+    if (params.autoCamera === '1' && !autoLaunchedRef.current && initialMode !== 'dish') {
+      autoLaunchedRef.current = true;
+      pickImage(true, true, true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleRunAI = async () => {
     if (!aiReady) {

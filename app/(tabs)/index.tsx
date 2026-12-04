@@ -345,7 +345,10 @@ export default function TodayScreen() {
                 style={styles.quickTile}
                 onPress={() => {
                   setShowQuickFoodModal(false);
-                  router.push({ pathname: '/ai-assistant', params: { mode: 'photo' } });
+                  router.push({
+                    pathname: '/ai-assistant',
+                    params: { mode: 'photo', autoCamera: '1' },
+                  });
                 }}
               >
                 <Ionicons name="camera-outline" size={26} color={colors.accent} />
@@ -381,7 +384,10 @@ export default function TodayScreen() {
                 style={[styles.quickTile, styles.quickTileWide]}
                 onPress={() => {
                   setShowQuickFoodModal(false);
-                  router.push({ pathname: '/ai-assistant', params: { mode: 'ocr' } });
+                  router.push({
+                    pathname: '/ai-assistant',
+                    params: { mode: 'ocr', autoCamera: '1' },
+                  });
                 }}
               >
                 <Ionicons name="document-text-outline" size={22} color={colors.sodium} />
