@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Card } from '@/src/components/Card';
 import { saveCustomFood } from '@/src/db/database';
@@ -24,11 +24,13 @@ import { useTheme } from '@/src/theme/useTheme';
 export default function FoodEditorScreen() {
   const { t } = useTranslation();
   const router = useRouter();
+  const params = useLocalSearchParams<{ barcode?: string }>();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [name, setName] = useState('');
   const [brand, setBrand] = useState('');
+  const [barcode, setBarcode] = useState(typeof params.barcode === 'string' ? params.barcode : '');
   const [servingLabel, setServingLabel] = useState('1 份');
   const [servingGrams, setServingGrams] = useState('100');
   const [calories, setCalories] = useState('');
@@ -51,7 +53,7 @@ export default function FoodEditorScreen() {
       brand_or_chain: brand.trim() || null,
       category: '自訂食物',
       custom_group: null,
-      barcode: null,
+      barcode: barcode.trim() || null,
       serving_label: servingLabel.trim() || '1 份',
       serving_grams: Number(servingGrams) || 100,
       calories: Number(calories) || 0,
@@ -101,6 +103,16 @@ export default function FoodEditorScreen() {
             onChangeText={setBrand}
             placeholder="例如：7-Eleven / 大家樂"
             placeholderTextColor={colors.textMuted}
+          />
+
+          <Text style={styles.label}>條碼 Barcode（選填，綁定後下次掃描秒出）</Text>
+          <TextInput
+            style={styles.input}
+            value={barcode}
+            onChangeText={setBarcode}
+            placeholder="例如：4890008100309"
+            placeholderTextColor={colors.textMuted}
+            keyboardType="number-pad"
           />
 
           <View style={styles.twoCol}>
