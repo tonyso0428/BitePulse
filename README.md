@@ -44,6 +44,7 @@
 
 - [產品需求分析與規劃報告](docs/product-analysis.md)
 - [前期綜合調研、競品評價與開發建議報告（Front-Step Report）](docs/front-step-report.md)
+- [中期階段復盤與運行體檢報告（Middle-Step Report）](docs/middle-step-report.md)
 
 ## 開發日誌
 
