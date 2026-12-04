@@ -30,39 +30,30 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style={isDark ? 'light' : 'dark'} />
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: colors.background },
-        }}
-      >
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen
-          name="scanner"
-          options={{
-            presentation: 'fullScreenModal',
+      <View style={{ flex: 1, backgroundColor: colors.background }}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            contentStyle: { backgroundColor: colors.background },
+            animation: 'slide_from_right',
+            animationDuration: 220,
           }}
-        />
-        <Stack.Screen
-          name="food-editor"
-          options={{
-            presentation: 'card',
-          }}
-        />
-        <Stack.Screen
-          name="ai-assistant"
-          options={{
-            presentation: 'card',
-          }}
-        />
-        <Stack.Screen
-          name="profile-setting"
-          options={{
-            presentation: 'card',
-          }}
-        />
-      </Stack>
+        >
+          <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
+          <Stack.Screen
+            name="scanner"
+            options={{
+              presentation: 'fullScreenModal',
+              animation: 'slide_from_bottom',
+            }}
+          />
+          <Stack.Screen name="food-editor" />
+          <Stack.Screen name="food-detail" />
+          <Stack.Screen name="ai-assistant" />
+          <Stack.Screen name="profile-setting" />
+        </Stack>
+      </View>
     </SafeAreaProvider>
   );
 }

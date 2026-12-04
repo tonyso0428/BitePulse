@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -29,10 +29,13 @@ export default function TodayScreen() {
   const foodLogs = useAppStore((s) => s.foodLogs);
   const workoutLogs = useAppStore((s) => s.workoutLogs);
   const waterTotalMl = useAppStore((s) => s.waterTotalMl);
+  const checkInStats = useAppStore((s) => s.checkInStats);
   const addWater = useAppStore((s) => s.addWater);
   const copyYesterdayMeal = useAppStore((s) => s.copyYesterdayMeal);
   const saveMealAsPreset = useAppStore((s) => s.saveMealAsPreset);
   const removeFoodLog = useAppStore((s) => s.removeFoodLog);
+
+  const [showQuickFoodModal, setShowQuickFoodModal] = useState(false);
 
   const workoutBurned = useMemo(
     () => workoutLogs.reduce((sum, w) => sum + w.calories_burned, 0),
@@ -70,9 +73,15 @@ export default function TodayScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* 顶部日期切换栏 */}
+        {/* 顶部日期切换栏 + 打卡火焰徽章 */}
         <View style={styles.headerRow}>
-          <Text style={styles.pageTitle}>{t('appName')}</Text>
+          <View style={styles.brandLeft}>
+            <Text style={styles.pageTitle}>{t('appName')}</Text>
+            <View style={styles.streakPill}>
+              <Ionicons name="flame" size={13} color={colors.accent} />
+              <Text style={styles.streakPillText}>{checkInStats.currentStreak}</Text>
+            </View>
+          </View>
           <View style={styles.dateSwitcher}>
             <Pressable style={styles.dateBtn} onPress={() => shiftSelectedDate(-1)} hitSlop={8}>
               <Ionicons name="chevron-back" size={18} color={colors.textPrimary} />
@@ -184,6 +193,24 @@ export default function TodayScreen() {
           />
         </Card>
 
+        {/* 快速录入双按钮：記錄飲食 + 記錄運動 */}
+        <View style={styles.quickActionRow}>
+          <Pressable
+            style={styles.quickFoodBtn}
+            onPress={() => setShowQuickFoodModal(true)}
+          >
+            <Ionicons name="camera-outline" size={19} color={colors.textInverse} />
+            <Text style={styles.quickFoodBtnText}>記錄飲食</Text>
+          </Pressable>
+          <Pressable
+            style={styles.quickWorkoutBtn}
+            onPress={() => router.push('/(tabs)/workout')}
+          >
+            <Ionicons name="flame-outline" size={19} color={colors.accent} />
+            <Text style={styles.quickWorkoutBtnText}>記錄運動</Text>
+          </Pressable>
+        </View>
+
         {/* 今日饮水打卡卡片 */}
         <Card style={styles.sectionCard}>
           <View style={styles.waterHeader}>
@@ -282,6 +309,91 @@ export default function TodayScreen() {
           );
         })}
       </ScrollView>
+
+      {/* 快速录入饮食入口面板 */}
+      <Modal
+        visible={showQuickFoodModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowQuickFoodModal(false)}
+      >
+        <Pressable
+          style={styles.quickModalBackdrop}
+          onPress={() => setShowQuickFoodModal(false)}
+        >
+          <Pressable style={styles.quickModalCard} onPress={() => {}}>
+            <View style={styles.quickModalHeader}>
+              <Text style={styles.quickModalTitle}>快速記錄飲食</Text>
+              <Pressable onPress={() => setShowQuickFoodModal(false)} hitSlop={8}>
+                <Ionicons name="close" size={20} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+            <View style={styles.quickGrid}>
+              <Pressable
+                style={styles.quickTile}
+                onPress={() => {
+                  setShowQuickFoodModal(false);
+                  router.push({ pathname: '/(tabs)/food', params: { tab: 'all' } });
+                }}
+              >
+                <Ionicons name="search-outline" size={26} color={colors.primary} />
+                <Text style={styles.quickTileTitle}>搜尋食物庫</Text>
+                <Text style={styles.quickTileSub}>6,400+ 秒搜</Text>
+              </Pressable>
+
+              <Pressable
+                style={styles.quickTile}
+                onPress={() => {
+                  setShowQuickFoodModal(false);
+                  router.push({ pathname: '/ai-assistant', params: { mode: 'photo' } });
+                }}
+              >
+                <Ionicons name="camera-outline" size={26} color={colors.accent} />
+                <Text style={styles.quickTileTitle}>AI 拍照識餐</Text>
+                <Text style={styles.quickTileSub}>自動算 7 項營養</Text>
+              </Pressable>
+
+              <Pressable
+                style={styles.quickTile}
+                onPress={() => {
+                  setShowQuickFoodModal(false);
+                  router.push('/scanner');
+                }}
+              >
+                <Ionicons name="barcode-outline" size={26} color={colors.protein} />
+                <Text style={styles.quickTileTitle}>條碼掃描</Text>
+                <Text style={styles.quickTileSub}>按份 / 100g 切換</Text>
+              </Pressable>
+
+              <Pressable
+                style={styles.quickTile}
+                onPress={() => {
+                  setShowQuickFoodModal(false);
+                  router.push({ pathname: '/(tabs)/food', params: { tab: 'favorites' } });
+                }}
+              >
+                <Ionicons name="star-outline" size={26} color={colors.carbs} />
+                <Text style={styles.quickTileTitle}>我的收藏</Text>
+                <Text style={styles.quickTileSub}>常吃清單秒記</Text>
+              </Pressable>
+
+              <Pressable
+                style={[styles.quickTile, styles.quickTileWide]}
+                onPress={() => {
+                  setShowQuickFoodModal(false);
+                  router.push({ pathname: '/ai-assistant', params: { mode: 'ocr' } });
+                }}
+              >
+                <Ionicons name="document-text-outline" size={22} color={colors.sodium} />
+                <View>
+                  <Text style={styles.quickTileTitle}>拍攝營養標籤 OCR 建檔</Text>
+                  <Text style={styles.quickTileSub}>日本 / 進口商品拍背面直接入庫</Text>
+                </View>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -307,6 +419,119 @@ const createStyles = (colors: ThemeColors) =>
       fontWeight: '800',
       color: colors.textPrimary,
       letterSpacing: -0.3,
+    },
+    brandLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    streakPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      backgroundColor: colors.accentLight,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: Radius.full,
+      borderWidth: 1,
+      borderColor: colors.accentBorder,
+    },
+    streakPillText: {
+      fontSize: 12,
+      fontWeight: '800',
+      color: colors.accent,
+    },
+    quickActionRow: {
+      flexDirection: 'row',
+      gap: 10,
+      marginBottom: Spacing.lg,
+    },
+    quickFoodBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      height: 50,
+      borderRadius: Radius.lg,
+      backgroundColor: colors.primary,
+    },
+    quickFoodBtnText: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.textInverse,
+    },
+    quickWorkoutBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      height: 50,
+      borderRadius: Radius.lg,
+      backgroundColor: colors.accentLight,
+      borderWidth: 1,
+      borderColor: colors.accentBorder,
+    },
+    quickWorkoutBtnText: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.accent,
+    },
+    quickModalBackdrop: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.62)',
+      justifyContent: 'center',
+      padding: Spacing.lg,
+    },
+    quickModalCard: {
+      backgroundColor: colors.surface,
+      borderRadius: Radius.xl,
+      padding: Spacing.lg,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+    },
+    quickModalHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: Spacing.md,
+    },
+    quickModalTitle: {
+      fontSize: 17,
+      fontWeight: '800',
+      color: colors.textPrimary,
+    },
+    quickGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 10,
+    },
+    quickTile: {
+      width: '48%',
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: Radius.lg,
+      paddingVertical: 18,
+      paddingHorizontal: 12,
+      alignItems: 'center',
+      gap: 6,
+    },
+    quickTileWide: {
+      width: '100%',
+      flexDirection: 'row',
+      justifyContent: 'flex-start',
+      paddingHorizontal: 16,
+      paddingVertical: 14,
+      gap: 12,
+    },
+    quickTileTitle: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    quickTileSub: {
+      fontSize: 11,
+      color: colors.textSecondary,
     },
     dateSwitcher: {
       flexDirection: 'row',
