@@ -26,6 +26,7 @@ import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
 import { FoodItem, MealType, UnitMode } from '@/src/types/models';
+import { hapticSelection, hapticSuccess } from '@/src/utils/haptics';
 
 const MEAL_TABS: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 
@@ -455,6 +456,30 @@ export default function FoodDetailScreen() {
                 </Pressable>
               </View>
 
+              {/* 快選份量膠囊 */}
+              <View style={styles.quickQtyRow}>
+                {(unitMode === 'serving' ? [0.5, 1, 1.5, 2] : [50, 100, 150, 200]).map((val) => {
+                  const active = Number(quantityStr) === val;
+                  return (
+                    <Pressable
+                      key={val}
+                      style={[styles.quickQtyPill, active && styles.quickQtyPillActive]}
+                      onPress={() => {
+                        hapticSelection();
+                        setQuantityStr(String(val));
+                      }}
+                    >
+                      <Text
+                        style={[styles.quickQtyText, active && styles.quickQtyTextActive]}
+                      >
+                        {val}
+                        {unitMode === 'serving' ? ' 份' : 'g'}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
               <View style={styles.mealRow}>
                 {MEAL_TABS.map((meal) => {
                   const active = selectedMealType === meal;
@@ -758,5 +783,28 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 16,
       fontWeight: '800',
       color: colors.textInverse,
+    },
+    quickQtyRow: {
+      flexDirection: 'row',
+      gap: 8,
+      marginBottom: Spacing.md,
+    },
+    quickQtyPill: {
+      flex: 1,
+      paddingVertical: 8,
+      borderRadius: Radius.full,
+      backgroundColor: colors.surfaceMuted,
+      alignItems: 'center',
+    },
+    quickQtyPillActive: {
+      backgroundColor: colors.primaryLight,
+    },
+    quickQtyText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textSecondary,
+    },
+    quickQtyTextActive: {
+      color: colors.primaryDark,
     },
   });

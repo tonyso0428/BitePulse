@@ -25,6 +25,7 @@ import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
 import { WorkoutMode } from '@/src/types/models';
+import { hapticSelection, hapticSuccess } from '@/src/utils/haptics';
 
 const CATEGORY_ORDER: WorkoutCategory[] = ['cardio', 'strength', 'sports'];
 
@@ -88,6 +89,7 @@ export default function WorkoutScreen() {
         durationMin: null,
         caloriesBurned: kcal,
       });
+      hapticSuccess();
       setCaloriesStr('');
       setCustomName('');
     } else {
@@ -97,6 +99,7 @@ export default function WorkoutScreen() {
         durationMin,
         caloriesBurned: estimatedKcal,
       });
+      hapticSuccess();
     }
   };
 
@@ -198,6 +201,35 @@ export default function WorkoutScreen() {
                 <Pressable style={styles.stepBtn} onPress={() => handleStepMinutes(5)}>
                   <Ionicons name="add" size={22} color={colors.textPrimary} />
                 </Pressable>
+              </View>
+
+              {/* 時長快選膠囊 */}
+              <View style={styles.durationPresetRow}>
+                {[15, 30, 45, 60].map((mins) => {
+                  const active = durationMin === mins;
+                  return (
+                    <Pressable
+                      key={mins}
+                      style={[
+                        styles.durationPresetPill,
+                        active && styles.durationPresetPillActive,
+                      ]}
+                      onPress={() => {
+                        hapticSelection();
+                        setDurationMin(mins);
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.durationPresetText,
+                          active && styles.durationPresetTextActive,
+                        ]}
+                      >
+                        {mins} 分鐘
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
 
               {/* 透明 MET 估算大卡 */}
@@ -650,5 +682,28 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 12,
       color: colors.textSecondary,
       fontVariant: ['tabular-nums'],
+    },
+    durationPresetRow: {
+      flexDirection: 'row',
+      gap: 8,
+      marginBottom: 12,
+    },
+    durationPresetPill: {
+      flex: 1,
+      paddingVertical: 8,
+      borderRadius: Radius.full,
+      backgroundColor: colors.surfaceMuted,
+      alignItems: 'center',
+    },
+    durationPresetPillActive: {
+      backgroundColor: colors.primaryLight,
+    },
+    durationPresetText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textSecondary,
+    },
+    durationPresetTextActive: {
+      color: colors.primaryDark,
     },
   });
