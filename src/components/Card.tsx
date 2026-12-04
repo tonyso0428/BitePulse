@@ -31,7 +31,7 @@ export function Card({ children, style, padded = true, ...rest }: CardProps) {
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: Radius.lg,
+    borderRadius: Radius.xl,
     borderWidth: 1,
   },
   padded: {

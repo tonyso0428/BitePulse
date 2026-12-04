@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -6,15 +6,24 @@ import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { CalorieRing } from '@/src/components/CalorieRing';
 import { Card } from '@/src/components/Card';
-import { NutritionBar } from '@/src/components/NutritionBar';
+import { WeekStrip } from '@/src/components/WeekStrip';
+import { getCheckedInDatesInRange } from '@/src/db/database';
 import { calculateDailyTargets, sumNutrition } from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
 import { MealType } from '@/src/types/models';
-import { isTodayISO } from '@/src/utils/date';
+import { formatDateISO, isTodayISO, shiftDateISO } from '@/src/utils/date';
+import { hapticLight, hapticMedium, hapticSelection, hapticSuccess } from '@/src/utils/haptics';
 
 const MEAL_ORDER: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
+
+const MEAL_ICONS: Record<MealType, keyof typeof Ionicons.glyphMap> = {
+  breakfast: 'sunny-outline',
+  lunch: 'restaurant-outline',
+  dinner: 'moon-outline',
+  snack: 'cafe-outline',
+};
 
 export default function TodayScreen() {
   const { t } = useTranslation();
@@ -23,11 +32,13 @@ export default function TodayScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const selectedDate = useAppStore((s) => s.selectedDate);
+  const setSelectedDate = useAppStore((s) => s.setSelectedDate);
   const shiftSelectedDate = useAppStore((s) => s.shiftSelectedDate);
   const setSelectedMealType = useAppStore((s) => s.setSelectedMealType);
   const profile = useAppStore((s) => s.profile);
   const foodLogs = useAppStore((s) => s.foodLogs);
   const workoutLogs = useAppStore((s) => s.workoutLogs);
+  const weightLogs = useAppStore((s) => s.weightLogs);
   const waterTotalMl = useAppStore((s) => s.waterTotalMl);
   const checkInStats = useAppStore((s) => s.checkInStats);
   const addWater = useAppStore((s) => s.addWater);
@@ -36,6 +47,29 @@ export default function TodayScreen() {
   const removeFoodLog = useAppStore((s) => s.removeFoodLog);
 
   const [showQuickFoodModal, setShowQuickFoodModal] = useState(false);
+  const [macroTab, setMacroTab] = useState<'macros' | 'limits'>('macros');
+  const [collapsedMeals, setCollapsedMeals] = useState<Record<MealType, boolean>>({
+    breakfast: false,
+    lunch: false,
+    dinner: false,
+    snack: false,
+  });
+  const [checkedInDates, setCheckedInDates] = useState<Set<string>>(new Set());
+
+  // 查詢當前日期前後兩週內的打卡日期，用於 7 日微日曆綠點
+  useEffect(() => {
+    let active = true;
+    const start = shiftDateISO(selectedDate, -14);
+    const end = shiftDateISO(selectedDate, 7);
+    getCheckedInDatesInRange(start, end)
+      .then((dates) => {
+        if (active) setCheckedInDates(new Set(dates));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [selectedDate, foodLogs.length]);
 
   const workoutBurned = useMemo(
     () => workoutLogs.reduce((sum, w) => sum + w.calories_burned, 0),
@@ -54,263 +88,532 @@ export default function TodayScreen() {
   const isHighSodium = consumed.sodium > targets.sodium;
   const waterGoal = profile.daily_water_goal_ml || 2000;
   const waterRatio = Math.min(1, waterTotalMl / waterGoal);
+  const latestWeight =
+    weightLogs.length > 0 ? weightLogs[weightLogs.length - 1].weight_kg : profile.current_weight_kg;
+
+  const handleWaterDelta = async (delta: number) => {
+    const nextTotal = Math.max(0, waterTotalMl + delta);
+    if (delta > 0 && waterTotalMl < waterGoal && nextTotal >= waterGoal) {
+      hapticSuccess();
+    } else {
+      hapticLight();
+    }
+    await addWater(delta);
+  };
 
   const handleCopyYesterday = async (meal: MealType) => {
+    hapticLight();
     const copied = await copyYesterdayMeal(meal);
     if (copied === 0) {
       Alert.alert('暫無可複製記錄', `昨天${t(`meals.${meal}`)}沒有飲食記錄。`);
+    } else {
+      hapticSuccess();
     }
   };
 
   const handleSavePreset = async (meal: MealType) => {
+    hapticLight();
     const presetName = `${t(`meals.${meal}`)}套餐 (${selectedDate.slice(5)})`;
     const ok = await saveMealAsPreset(meal, presetName);
     if (ok) {
+      hapticSuccess();
       Alert.alert('已存為組合餐模板', `「${presetName}」已加入食物庫頂部，下次可一鍵整套記錄！`);
     }
   };
 
+  const toggleMealCollapsed = (meal: MealType) => {
+    hapticSelection();
+    setCollapsedMeals((prev) => ({ ...prev, [meal]: !prev[meal] }));
+  };
+
+  const macroCards =
+    macroTab === 'macros'
+      ? [
+          {
+            key: 'protein',
+            label: t('today.protein'),
+            current: consumed.protein,
+            target: targets.protein,
+            unit: 'g',
+            color: colors.protein,
+            bg: colors.proteinBg,
+            isUpperLimit: false,
+          },
+          {
+            key: 'carbs',
+            label: t('today.carbs'),
+            current: consumed.carbs,
+            target: targets.carbs,
+            unit: 'g',
+            color: colors.carbs,
+            bg: colors.carbsBg,
+            isUpperLimit: false,
+          },
+          {
+            key: 'fat',
+            label: t('today.fat'),
+            current: consumed.fat,
+            target: targets.fat,
+            unit: 'g',
+            color: colors.fat,
+            bg: colors.fatBg,
+            isUpperLimit: false,
+          },
+        ]
+      : [
+          {
+            key: 'fiber',
+            label: t('today.fiber'),
+            current: consumed.fiber,
+            target: targets.fiber,
+            unit: 'g',
+            color: colors.fiber,
+            bg: colors.fiberBg,
+            isUpperLimit: false,
+          },
+          {
+            key: 'sodium',
+            label: t('today.sodium'),
+            current: consumed.sodium,
+            target: targets.sodium,
+            unit: 'mg',
+            color: colors.sodium,
+            bg: colors.sodiumBg,
+            isUpperLimit: true,
+          },
+          {
+            key: 'sugar',
+            label: t('today.sugar'),
+            current: consumed.sugar,
+            target: targets.sugar,
+            unit: 'g',
+            color: colors.sugar,
+            bg: colors.sugarBg,
+            isUpperLimit: true,
+          },
+        ];
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* 顶部日期切换栏 + 打卡火焰徽章 */}
+        {/* 頂部品牌列 + 回今天按鈕 + 連續打卡徽章 */}
         <View style={styles.headerRow}>
           <View style={styles.brandLeft}>
+            <View style={styles.brandDot} />
             <Text style={styles.pageTitle}>{t('appName')}</Text>
-            <View style={styles.streakPill}>
-              <Ionicons name="flame" size={13} color={colors.accent} />
-              <Text style={styles.streakPillText}>{checkInStats.currentStreak}</Text>
-            </View>
+            {!isTodayISO(selectedDate) && (
+              <Pressable
+                style={styles.backTodayPill}
+                onPress={() => {
+                  hapticSelection();
+                  setSelectedDate(formatDateISO());
+                }}
+              >
+                <Text style={styles.backTodayText}>回今天</Text>
+              </Pressable>
+            )}
           </View>
-          <View style={styles.dateSwitcher}>
-            <Pressable style={styles.dateBtn} onPress={() => shiftSelectedDate(-1)} hitSlop={8}>
-              <Ionicons name="chevron-back" size={18} color={colors.textPrimary} />
-            </Pressable>
-            <Text style={styles.dateText}>
-              {isTodayISO(selectedDate)
-                ? `${t('today.todayLabel')} · ${selectedDate.slice(5)}`
-                : selectedDate}
-            </Text>
-            <Pressable style={styles.dateBtn} onPress={() => shiftSelectedDate(1)} hitSlop={8}>
-              <Ionicons name="chevron-forward" size={18} color={colors.textPrimary} />
+          <View style={styles.headerRight}>
+            <Pressable
+              style={styles.streakPill}
+              onPress={() => {
+                hapticLight();
+                router.push('/(tabs)/settings');
+              }}
+            >
+              <Ionicons name="flame" size={14} color={colors.accent} />
+              <Text style={styles.streakPillText}>{checkInStats.currentStreak} 天</Text>
             </Pressable>
           </View>
         </View>
 
-        {/* 热量核心卡片 */}
-        <Card style={styles.sectionCard}>
-          <View style={styles.heroRow}>
+        {/* 7 日微日曆打卡條 */}
+        <WeekStrip
+          selectedDate={selectedDate}
+          checkedInDates={checkedInDates}
+          onSelectDate={(iso) => setSelectedDate(iso)}
+          onShiftWeek={(delta) => shiftSelectedDate(delta)}
+        />
+
+        {/* Hero Bento 營養大卡：左環形熱量 + 右摘要 + 下方 4+3 翻頁三格 */}
+        <Card style={styles.heroCard}>
+          <View style={styles.heroTopRow}>
             <CalorieRing
               consumed={consumed.calories}
               target={targets.calories}
               remainingLabel={t('today.remaining')}
               exceededLabel={t('today.exceeded')}
+              size={134}
+              strokeWidth={11}
             />
             <View style={styles.heroStats}>
-              <View style={styles.statRow}>
+              <View style={styles.statItem}>
                 <Text style={styles.statLabel}>{t('today.target')}</Text>
-                <Text style={styles.statValue}>{targets.calories} kcal</Text>
-              </View>
-              <View style={styles.statRow}>
-                <Text style={styles.statLabel}>{t('today.intake')}</Text>
-                <Text style={[styles.statValue, { color: colors.primaryDark }]}>
-                  {consumed.calories} kcal
+                <Text style={styles.statValue}>
+                  {targets.calories} <Text style={styles.statUnit}>kcal</Text>
                 </Text>
               </View>
-              <View style={styles.statRow}>
+              <View style={styles.statItem}>
+                <Text style={styles.statLabel}>{t('today.intake')}</Text>
+                <Text style={[styles.statValue, { color: colors.primary }]}>
+                  {consumed.calories} <Text style={styles.statUnit}>kcal</Text>
+                </Text>
+              </View>
+              <View style={styles.statItem}>
                 <Text style={styles.statLabel}>{t('today.burned')}</Text>
                 <Text style={[styles.statValue, { color: colors.accent }]}>
-                  {Math.round(workoutBurned)} kcal
+                  {Math.round(workoutBurned)} <Text style={styles.statUnit}>kcal</Text>
                 </Text>
               </View>
               {targets.workout_bonus_calories > 0 && (
-                <Text style={styles.bonusNote}>
-                  +{targets.workout_bonus_calories} kcal ({t('today.workoutBonus')})
-                </Text>
+                <View style={styles.bonusBadge}>
+                  <Ionicons name="flash" size={11} color={colors.accent} />
+                  <Text style={styles.bonusBadgeText}>
+                    運動回饋 +{targets.workout_bonus_calories} kcal
+                  </Text>
+                </View>
               )}
             </View>
           </View>
-        </Card>
 
-        {/* 4+3 完整营养看板 */}
-        <Card style={styles.sectionCard}>
-          <View style={styles.cardTitleRow}>
-            <Text style={styles.cardTitle}>{t('today.nutritionTitle')}</Text>
+          <View style={styles.heroDivider} />
+
+          {/* 4+3 營養素切換頭部 */}
+          <View style={styles.macroHeaderRow}>
+            <View style={styles.macroSegWrap}>
+              <Pressable
+                style={[styles.macroSegBtn, macroTab === 'macros' && styles.macroSegBtnActive]}
+                onPress={() => {
+                  hapticSelection();
+                  setMacroTab('macros');
+                }}
+              >
+                <Text
+                  style={[
+                    styles.macroSegText,
+                    macroTab === 'macros' && styles.macroSegTextActive,
+                  ]}
+                >
+                  三大營養素
+                </Text>
+              </Pressable>
+              <Pressable
+                style={[styles.macroSegBtn, macroTab === 'limits' && styles.macroSegBtnActive]}
+                onPress={() => {
+                  hapticSelection();
+                  setMacroTab('limits');
+                }}
+              >
+                <Text
+                  style={[
+                    styles.macroSegText,
+                    macroTab === 'limits' && styles.macroSegTextActive,
+                  ]}
+                >
+                  纖維・鈉・糖
+                </Text>
+              </Pressable>
+            </View>
             {isHighSodium && (
-              <View style={styles.warningPill}>
-                <Text style={styles.warningPillText}>{t('today.sodiumWarning')}</Text>
-              </View>
+              <Pressable
+                style={styles.sodiumAlertPill}
+                onPress={() => {
+                  hapticSelection();
+                  setMacroTab('limits');
+                }}
+              >
+                <Ionicons name="alert-circle" size={12} color={colors.warning} />
+                <Text style={styles.sodiumAlertText}>鈉偏高</Text>
+              </Pressable>
             )}
           </View>
 
-          <Text style={styles.groupSubtitle}>{t('today.macros')}</Text>
-          <NutritionBar
-            label={t('today.protein')}
-            current={consumed.protein}
-            target={targets.protein}
-            unit="g"
-            color={colors.protein}
-          />
-          <NutritionBar
-            label={t('today.carbs')}
-            current={consumed.carbs}
-            target={targets.carbs}
-            unit="g"
-            color={colors.carbs}
-          />
-          <NutritionBar
-            label={t('today.fat')}
-            current={consumed.fat}
-            target={targets.fat}
-            unit="g"
-            color={colors.fat}
-          />
+          {/* 三格緊湊營養條 */}
+          <View style={styles.macroGrid}>
+            {macroCards.map((item) => {
+              const ratio = item.target > 0 ? Math.min(1, item.current / item.target) : 0;
+              const isOver = item.isUpperLimit && item.current > item.target;
+              const barColor = isOver ? colors.warning : item.color;
+              const displayCurrent =
+                item.unit === 'mg'
+                  ? Math.round(item.current)
+                  : Math.round(item.current * 10) / 10;
 
-          <View style={styles.divider} />
-          <Text style={styles.groupSubtitle}>{t('today.healthLimits')}</Text>
-          <NutritionBar
-            label={t('today.fiber')}
-            current={consumed.fiber}
-            target={targets.fiber}
-            unit="g"
-            color={colors.fiber}
-          />
-          <NutritionBar
-            label={t('today.sodium')}
-            current={consumed.sodium}
-            target={targets.sodium}
-            unit="mg"
-            color={colors.sodium}
-            isUpperLimit
-          />
-          <NutritionBar
-            label={t('today.sugar')}
-            current={consumed.sugar}
-            target={targets.sugar}
-            unit="g"
-            color={colors.sugar}
-            isUpperLimit
-          />
+              return (
+                <View key={item.key} style={styles.macroTile}>
+                  <View style={styles.macroTileTop}>
+                    <View style={[styles.macroDot, { backgroundColor: barColor }]} />
+                    <Text style={styles.macroTileLabel} numberOfLines={1}>
+                      {item.label}
+                    </Text>
+                  </View>
+                  <Text style={styles.macroTileValue} numberOfLines={1}>
+                    {displayCurrent}
+                    <Text style={styles.macroTileTarget}>
+                      /{Math.round(item.target)}
+                      {item.unit}
+                    </Text>
+                  </Text>
+                  <View style={styles.macroTrack}>
+                    <View
+                      style={[
+                        styles.macroFill,
+                        { width: `${Math.round(ratio * 100)}%`, backgroundColor: barColor },
+                      ]}
+                    />
+                  </View>
+                </View>
+              );
+            })}
+          </View>
         </Card>
 
-        {/* 快速录入双按钮：記錄飲食 + 記錄運動 */}
-        <View style={styles.quickActionRow}>
+        {/* 3 個更大的核心快捷按鈕（清爽翡翠綠 + 單手拇指熱區） */}
+        <View style={styles.threeActionRow}>
           <Pressable
-            style={styles.quickFoodBtn}
-            onPress={() => setShowQuickFoodModal(true)}
+            style={({ pressed }) => [
+              styles.actionBtnPrimary,
+              pressed && styles.btnPressed,
+            ]}
+            onPress={() => {
+              hapticMedium();
+              router.push({
+                pathname: '/ai-assistant',
+                params: { mode: 'photo', autoCamera: '1' },
+              });
+            }}
           >
-            <Ionicons name="camera-outline" size={19} color={colors.textInverse} />
-            <Text style={styles.quickFoodBtnText}>記錄飲食</Text>
+            <View style={styles.actionIconCirclePrimary}>
+              <Ionicons name="camera" size={22} color={colors.primaryDark} />
+            </View>
+            <Text style={styles.actionPrimaryTitle}>拍照識餐</Text>
+            <Text style={styles.actionPrimarySub}>AI 秒算營養</Text>
           </Pressable>
+
           <Pressable
-            style={styles.quickWorkoutBtn}
-            onPress={() => router.push('/(tabs)/workout')}
+            style={({ pressed }) => [
+              styles.actionBtnSecondary,
+              pressed && styles.btnPressed,
+            ]}
+            onPress={() => {
+              hapticLight();
+              setShowQuickFoodModal(true);
+            }}
           >
-            <Ionicons name="flame-outline" size={19} color={colors.accent} />
-            <Text style={styles.quickWorkoutBtnText}>記錄運動</Text>
+            <View style={styles.actionIconCircleSecondary}>
+              <Ionicons name="restaurant" size={20} color={colors.primary} />
+            </View>
+            <Text style={styles.actionSecondaryTitle}>記錄飲食</Text>
+            <Text style={styles.actionSecondarySub}>搜尋・條碼・收藏</Text>
+          </Pressable>
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.actionBtnWorkout,
+              pressed && styles.btnPressed,
+            ]}
+            onPress={() => {
+              hapticLight();
+              router.push('/(tabs)/workout');
+            }}
+          >
+            <View style={styles.actionIconCircleWorkout}>
+              <Ionicons name="flame" size={20} color={colors.accent} />
+            </View>
+            <Text style={styles.actionWorkoutTitle}>記錄運動</Text>
+            <Text style={styles.actionWorkoutSub}>MET 熱量回饋</Text>
           </Pressable>
         </View>
 
-        {/* 今日饮水打卡卡片 */}
-        <Card style={styles.sectionCard}>
-          <View style={styles.waterHeader}>
-            <View style={styles.waterTitleRow}>
-              <Ionicons name="water" size={18} color={colors.protein} />
-              <Text style={styles.cardTitle}>今日飲水打卡</Text>
+        {/* 並排微型 Bento 雙卡：飲水 + 動態代謝/體重 */}
+        <View style={styles.bentoPairRow}>
+          <Card style={styles.bentoHalfCard} padded={false}>
+            <View style={styles.bentoHalfInner}>
+              <View style={styles.bentoCardHeader}>
+                <View style={styles.bentoTitleWrap}>
+                  <Ionicons name="water" size={15} color={colors.water} />
+                  <Text style={styles.bentoCardTitle}>今日飲水</Text>
+                </View>
+                <Text style={[styles.bentoPercent, { color: colors.water }]}>
+                  {Math.round(waterRatio * 100)}%
+                </Text>
+              </View>
+              <Text style={styles.bentoBigNumber}>
+                {waterTotalMl}
+                <Text style={styles.bentoBigUnit}> / {waterGoal} ml</Text>
+              </Text>
+              <View style={styles.waterTrack}>
+                <View
+                  style={[
+                    styles.waterFill,
+                    { width: `${Math.round(waterRatio * 100)}%` },
+                  ]}
+                />
+              </View>
+              <View style={styles.waterMiniRow}>
+                <Pressable
+                  style={styles.waterMiniGhost}
+                  onPress={() => handleWaterDelta(-250)}
+                >
+                  <Text style={styles.waterMiniGhostText}>-250</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.waterMiniPrimary}
+                  onPress={() => handleWaterDelta(250)}
+                >
+                  <Text style={styles.waterMiniPrimaryText}>+250</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.waterMiniPrimary}
+                  onPress={() => handleWaterDelta(500)}
+                >
+                  <Text style={styles.waterMiniPrimaryText}>+500</Text>
+                </Pressable>
+              </View>
             </View>
-            <Text style={styles.waterValue}>
-              {waterTotalMl} / {waterGoal} ml
-            </Text>
-          </View>
-          <View style={styles.waterTrack}>
-            <View
-              style={[
-                styles.waterFill,
-                { width: `${Math.round(waterRatio * 100)}%` },
-              ]}
-            />
-          </View>
-          <View style={styles.waterBtnRow}>
-            <Pressable style={styles.waterGhostBtn} onPress={() => addWater(-250)}>
-              <Text style={styles.waterGhostText}>-250ml</Text>
-            </Pressable>
-            <Pressable style={styles.waterBtn} onPress={() => addWater(250)}>
-              <Text style={styles.waterBtnText}>+250ml</Text>
-            </Pressable>
-            <Pressable style={styles.waterBtn} onPress={() => addWater(500)}>
-              <Text style={styles.waterBtnText}>+500ml</Text>
-            </Pressable>
-          </View>
-        </Card>
+          </Card>
 
-        {/* 今日餐次列表 */}
-        <Text style={styles.sectionHeading}>{t('today.mealsTitle')}</Text>
+          <Pressable
+            style={({ pressed }) => [styles.bentoHalfPressable, pressed && styles.btnPressed]}
+            onPress={() => {
+              hapticLight();
+              router.push('/(tabs)/stats');
+            }}
+          >
+            <Card style={styles.bentoHalfCardFull} padded={false}>
+              <View style={styles.bentoHalfInner}>
+                <View style={styles.bentoCardHeader}>
+                  <View style={styles.bentoTitleWrap}>
+                    <Ionicons name="pulse" size={15} color={colors.primary} />
+                    <Text style={styles.bentoCardTitle}>動態代謝</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={14} color={colors.textMuted} />
+                </View>
+                <Text style={styles.bentoBigNumber}>
+                  {targets.tdee}
+                  <Text style={styles.bentoBigUnit}> kcal</Text>
+                </Text>
+                <View style={styles.metaSubRow}>
+                  <View style={styles.metaPill}>
+                    <Text style={styles.metaPillText}>BMR {targets.bmr}</Text>
+                  </View>
+                  <View style={styles.metaPill}>
+                    <Text style={styles.metaPillText}>{latestWeight.toFixed(1)} kg</Text>
+                  </View>
+                </View>
+                <Text style={styles.bentoHintText}>查看 7 日體重均線與趨勢</Text>
+              </View>
+            </Card>
+          </Pressable>
+        </View>
+
+        {/* 今日餐次時間軸（支援摺疊展開） */}
+        <View style={styles.sectionHeadingRow}>
+          <Text style={styles.sectionHeading}>{t('today.mealsTitle')}</Text>
+          <Text style={styles.sectionHeadingSub}>{foodLogs.length} 筆記錄</Text>
+        </View>
+
         {MEAL_ORDER.map((meal) => {
           const mealLogs = foodLogs.filter((item) => item.meal_type === meal);
           const mealCalories = mealLogs.reduce((sum, item) => sum + item.calories, 0);
+          const isCollapsed = collapsedMeals[meal];
 
           return (
             <Card key={meal} style={styles.mealCard}>
               <View style={styles.mealHeader}>
-                <View>
-                  <Text style={styles.mealTitle}>{t(`meals.${meal}`)}</Text>
-                  <Text style={styles.mealCalories}>{Math.round(mealCalories)} kcal</Text>
-                </View>
+                <Pressable
+                  style={styles.mealHeaderLeft}
+                  onPress={() => toggleMealCollapsed(meal)}
+                >
+                  <View style={styles.mealIconWrap}>
+                    <Ionicons name={MEAL_ICONS[meal]} size={16} color={colors.primary} />
+                  </View>
+                  <View>
+                    <View style={styles.mealTitleLine}>
+                      <Text style={styles.mealTitle}>{t(`meals.${meal}`)}</Text>
+                      <Ionicons
+                        name={isCollapsed ? 'chevron-forward' : 'chevron-down'}
+                        size={14}
+                        color={colors.textMuted}
+                      />
+                    </View>
+                    <Text style={styles.mealCalories}>
+                      {Math.round(mealCalories)} kcal · {mealLogs.length} 項
+                    </Text>
+                  </View>
+                </Pressable>
+
                 <View style={styles.mealActionRow}>
-                  <Pressable
-                    style={styles.mealSecondaryBtn}
-                    onPress={() => handleCopyYesterday(meal)}
-                  >
-                    <Text style={styles.mealSecondaryBtnText}>複製昨日</Text>
-                  </Pressable>
-                  {mealLogs.length > 0 && (
+                  {!isCollapsed && (
+                    <Pressable
+                      style={styles.mealSecondaryBtn}
+                      onPress={() => handleCopyYesterday(meal)}
+                    >
+                      <Text style={styles.mealSecondaryBtnText}>複製昨日</Text>
+                    </Pressable>
+                  )}
+                  {!isCollapsed && mealLogs.length > 0 && (
                     <Pressable
                       style={styles.mealSecondaryBtn}
                       onPress={() => handleSavePreset(meal)}
                     >
-                      <Text style={styles.mealSecondaryBtnText}>存為套餐</Text>
+                      <Text style={styles.mealSecondaryBtnText}>存套餐</Text>
                     </Pressable>
                   )}
                   <Pressable
                     style={styles.addMealBtn}
                     onPress={() => {
+                      hapticLight();
                       setSelectedMealType(meal);
                       router.push('/(tabs)/food');
                     }}
                   >
                     <Ionicons name="add" size={16} color={colors.primaryDark} />
-                    <Text style={styles.addMealBtnText}>{t('today.addFood')}</Text>
                   </Pressable>
                 </View>
               </View>
 
-              {mealLogs.length === 0 ? (
-                <Text style={styles.emptyMealText}>{t('today.emptyMeal')}</Text>
-              ) : (
-                mealLogs.map((entry) => (
-                  <View key={entry.id} style={styles.logItemRow}>
-                    <View style={styles.logItemInfo}>
-                      <Text style={styles.logItemName}>{entry.food_name_snapshot}</Text>
-                      <Text style={styles.logItemMeta}>
-                        {entry.brand_snapshot ? `${entry.brand_snapshot} · ` : ''}
-                        {entry.quantity} {entry.unit_mode === 'serving' ? entry.serving_label : 'g'} · 鈉 {Math.round(entry.sodium)}mg
-                      </Text>
-                    </View>
-                    <View style={styles.logItemRight}>
-                      <Text style={styles.logItemKcal}>{Math.round(entry.calories)} kcal</Text>
-                      <Pressable onPress={() => removeFoodLog(entry.id)} hitSlop={8}>
-                        <Ionicons name="trash-outline" size={16} color={colors.textMuted} />
-                      </Pressable>
-                    </View>
-                  </View>
-                ))
+              {!isCollapsed && (
+                <>
+                  {mealLogs.length === 0 ? (
+                    <Text style={styles.emptyMealText}>{t('today.emptyMeal')}</Text>
+                  ) : (
+                    mealLogs.map((entry) => (
+                      <View key={entry.id} style={styles.logItemRow}>
+                        <View style={styles.logItemInfo}>
+                          <Text style={styles.logItemName}>{entry.food_name_snapshot}</Text>
+                          <Text style={styles.logItemMeta}>
+                            {entry.brand_snapshot ? `${entry.brand_snapshot} · ` : ''}
+                            {entry.quantity}{' '}
+                            {entry.unit_mode === 'serving' ? entry.serving_label : 'g'} · 鈉{' '}
+                            {Math.round(entry.sodium)}mg
+                          </Text>
+                        </View>
+                        <View style={styles.logItemRight}>
+                          <Text style={styles.logItemKcal}>
+                            {Math.round(entry.calories)} kcal
+                          </Text>
+                          <Pressable
+                            onPress={() => {
+                              hapticMedium();
+                              removeFoodLog(entry.id);
+                            }}
+                            hitSlop={8}
+                          >
+                            <Ionicons name="trash-outline" size={16} color={colors.textMuted} />
+                          </Pressable>
+                        </View>
+                      </View>
+                    ))
+                  )}
+                </>
               )}
             </Card>
           );
         })}
       </ScrollView>
 
-      {/* 快速录入饮食入口面板 */}
+      {/* 快速記錄飲食面板 */}
       <Modal
         visible={showQuickFoodModal}
         transparent
@@ -323,7 +626,7 @@ export default function TodayScreen() {
         >
           <Pressable style={styles.quickModalCard} onPress={() => {}}>
             <View style={styles.quickModalHeader}>
-              <Text style={styles.quickModalTitle}>快速記錄飲食</Text>
+              <Text style={styles.quickModalTitle}>選擇記錄飲食方式</Text>
               <Pressable onPress={() => setShowQuickFoodModal(false)} hitSlop={8}>
                 <Ionicons name="close" size={20} color={colors.textSecondary} />
               </Pressable>
@@ -332,6 +635,7 @@ export default function TodayScreen() {
               <Pressable
                 style={styles.quickTile}
                 onPress={() => {
+                  hapticLight();
                   setShowQuickFoodModal(false);
                   router.push({ pathname: '/(tabs)/food', params: { tab: 'all' } });
                 }}
@@ -344,26 +648,12 @@ export default function TodayScreen() {
               <Pressable
                 style={styles.quickTile}
                 onPress={() => {
-                  setShowQuickFoodModal(false);
-                  router.push({
-                    pathname: '/ai-assistant',
-                    params: { mode: 'photo', autoCamera: '1' },
-                  });
-                }}
-              >
-                <Ionicons name="camera-outline" size={26} color={colors.accent} />
-                <Text style={styles.quickTileTitle}>AI 拍照識餐</Text>
-                <Text style={styles.quickTileSub}>自動算 7 項營養</Text>
-              </Pressable>
-
-              <Pressable
-                style={styles.quickTile}
-                onPress={() => {
+                  hapticLight();
                   setShowQuickFoodModal(false);
                   router.push('/scanner');
                 }}
               >
-                <Ionicons name="barcode-outline" size={26} color={colors.protein} />
+                <Ionicons name="barcode-outline" size={26} color={colors.fat} />
                 <Text style={styles.quickTileTitle}>條碼掃描</Text>
                 <Text style={styles.quickTileSub}>按份 / 100g 切換</Text>
               </Pressable>
@@ -371,6 +661,7 @@ export default function TodayScreen() {
               <Pressable
                 style={styles.quickTile}
                 onPress={() => {
+                  hapticLight();
                   setShowQuickFoodModal(false);
                   router.push({ pathname: '/(tabs)/food', params: { tab: 'favorites' } });
                 }}
@@ -381,8 +672,25 @@ export default function TodayScreen() {
               </Pressable>
 
               <Pressable
+                style={styles.quickTile}
+                onPress={() => {
+                  hapticMedium();
+                  setShowQuickFoodModal(false);
+                  router.push({
+                    pathname: '/ai-assistant',
+                    params: { mode: 'photo', autoCamera: '1' },
+                  });
+                }}
+              >
+                <Ionicons name="camera-outline" size={26} color={colors.accent} />
+                <Text style={styles.quickTileTitle}>AI 拍照識餐</Text>
+                <Text style={styles.quickTileSub}>直開相機秒算</Text>
+              </Pressable>
+
+              <Pressable
                 style={[styles.quickTile, styles.quickTileWide]}
                 onPress={() => {
+                  hapticMedium();
                   setShowQuickFoodModal(false);
                   router.push({
                     pathname: '/ai-assistant',
@@ -411,22 +719,47 @@ const createStyles = (colors: ThemeColors) =>
       backgroundColor: colors.background,
     },
     content: {
-      padding: Spacing.lg,
-      paddingBottom: 32,
+      paddingHorizontal: Spacing.lg,
+      paddingTop: Spacing.sm,
+      paddingBottom: 36,
     },
     headerRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginBottom: Spacing.lg,
+      marginBottom: Spacing.sm,
+    },
+    brandLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    brandDot: {
+      width: 10,
+      height: 10,
+      borderRadius: Radius.full,
+      backgroundColor: colors.primary,
     },
     pageTitle: {
       fontSize: 22,
       fontWeight: '800',
       color: colors.textPrimary,
-      letterSpacing: -0.3,
+      letterSpacing: -0.4,
+      includeFontPadding: false,
     },
-    brandLeft: {
+    backTodayPill: {
+      backgroundColor: colors.primaryLight,
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: Radius.full,
+    },
+    backTodayText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.primaryDark,
+      includeFontPadding: false,
+    },
+    headerRight: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
@@ -434,10 +767,10 @@ const createStyles = (colors: ThemeColors) =>
     streakPill: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 3,
+      gap: 4,
       backgroundColor: colors.accentLight,
-      paddingHorizontal: 8,
-      paddingVertical: 4,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
       borderRadius: Radius.full,
       borderWidth: 1,
       borderColor: colors.accentBorder,
@@ -446,43 +779,500 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 12,
       fontWeight: '800',
       color: colors.accent,
+      fontVariant: ['tabular-nums'],
+      includeFontPadding: false,
     },
-    quickActionRow: {
+    heroCard: {
+      marginBottom: Spacing.md,
+    },
+    heroTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: Spacing.lg,
+    },
+    heroStats: {
+      flex: 1,
+      gap: 9,
+    },
+    statItem: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'baseline',
+    },
+    statLabel: {
+      fontSize: 13,
+      color: colors.textSecondary,
+      fontWeight: '500',
+    },
+    statValue: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.textPrimary,
+      fontVariant: ['tabular-nums'],
+    },
+    statUnit: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    bonusBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: 'flex-end',
+      gap: 4,
+      backgroundColor: colors.accentLight,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: Radius.full,
+    },
+    bonusBadgeText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.accent,
+    },
+    heroDivider: {
+      height: 1,
+      backgroundColor: colors.borderSubtle,
+      marginVertical: Spacing.md,
+    },
+    macroHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 10,
+    },
+    macroSegWrap: {
+      flexDirection: 'row',
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: Radius.full,
+      padding: 3,
+    },
+    macroSegBtn: {
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: Radius.full,
+    },
+    macroSegBtnActive: {
+      backgroundColor: colors.surface,
+    },
+    macroSegText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.textSecondary,
+      includeFontPadding: false,
+    },
+    macroSegTextActive: {
+      color: colors.primary,
+      fontWeight: '800',
+    },
+    sodiumAlertPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: colors.warningBg,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: Radius.full,
+    },
+    sodiumAlertText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.warning,
+      includeFontPadding: false,
+    },
+    macroGrid: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    macroTile: {
+      flex: 1,
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: Radius.md,
+      padding: 10,
+    },
+    macroTileTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      marginBottom: 5,
+    },
+    macroDot: {
+      width: 6,
+      height: 6,
+      borderRadius: Radius.full,
+    },
+    macroTileLabel: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.textSecondary,
+      includeFontPadding: false,
+    },
+    macroTileValue: {
+      fontSize: 13,
+      fontWeight: '800',
+      color: colors.textPrimary,
+      fontVariant: ['tabular-nums'],
+      marginBottom: 7,
+    },
+    macroTileTarget: {
+      fontSize: 10,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    macroTrack: {
+      height: 5,
+      borderRadius: Radius.full,
+      backgroundColor: colors.surface,
+      overflow: 'hidden',
+    },
+    macroFill: {
+      height: '100%',
+      borderRadius: Radius.full,
+    },
+    threeActionRow: {
+      flexDirection: 'row',
+      gap: 10,
+      marginBottom: Spacing.md,
+    },
+    btnPressed: {
+      transform: [{ scale: 0.97 }],
+      opacity: 0.92,
+    },
+    actionBtnPrimary: {
+      flex: 1,
+      backgroundColor: colors.primary,
+      borderRadius: Radius.xl,
+      paddingVertical: 14,
+      paddingHorizontal: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 4,
+    },
+    actionIconCirclePrimary: {
+      width: 38,
+      height: 38,
+      borderRadius: Radius.full,
+      backgroundColor: 'rgba(255,255,255,0.88)',
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 2,
+    },
+    actionPrimaryTitle: {
+      fontSize: 14,
+      fontWeight: '800',
+      color: colors.textInverse,
+      includeFontPadding: false,
+    },
+    actionPrimarySub: {
+      fontSize: 10,
+      fontWeight: '600',
+      color: colors.textInverse,
+      opacity: 0.85,
+      includeFontPadding: false,
+    },
+    actionBtnSecondary: {
+      flex: 1,
+      backgroundColor: colors.surface,
+      borderRadius: Radius.xl,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+      paddingVertical: 14,
+      paddingHorizontal: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 4,
+    },
+    actionIconCircleSecondary: {
+      width: 38,
+      height: 38,
+      borderRadius: Radius.full,
+      backgroundColor: colors.primaryLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 2,
+    },
+    actionSecondaryTitle: {
+      fontSize: 14,
+      fontWeight: '800',
+      color: colors.textPrimary,
+      includeFontPadding: false,
+    },
+    actionSecondarySub: {
+      fontSize: 10,
+      fontWeight: '600',
+      color: colors.textSecondary,
+      includeFontPadding: false,
+    },
+    actionBtnWorkout: {
+      flex: 1,
+      backgroundColor: colors.surface,
+      borderRadius: Radius.xl,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+      paddingVertical: 14,
+      paddingHorizontal: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 4,
+    },
+    actionIconCircleWorkout: {
+      width: 38,
+      height: 38,
+      borderRadius: Radius.full,
+      backgroundColor: colors.accentLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 2,
+    },
+    actionWorkoutTitle: {
+      fontSize: 14,
+      fontWeight: '800',
+      color: colors.textPrimary,
+      includeFontPadding: false,
+    },
+    actionWorkoutSub: {
+      fontSize: 10,
+      fontWeight: '600',
+      color: colors.textSecondary,
+      includeFontPadding: false,
+    },
+    bentoPairRow: {
       flexDirection: 'row',
       gap: 10,
       marginBottom: Spacing.lg,
     },
-    quickFoodBtn: {
+    bentoHalfCard: {
       flex: 1,
+    },
+    bentoHalfPressable: {
+      flex: 1,
+    },
+    bentoHalfCardFull: {
+      flex: 1,
+    },
+    bentoHalfInner: {
+      padding: 13,
+      flex: 1,
+      justifyContent: 'space-between',
+    },
+    bentoCardHeader: {
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'center',
-      gap: 8,
-      height: 50,
-      borderRadius: Radius.lg,
-      backgroundColor: colors.primary,
+      justifyContent: 'space-between',
+      marginBottom: 6,
     },
-    quickFoodBtnText: {
-      fontSize: 15,
-      fontWeight: '800',
-      color: colors.textInverse,
-    },
-    quickWorkoutBtn: {
-      flex: 1,
+    bentoTitleWrap: {
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'center',
-      gap: 8,
-      height: 50,
-      borderRadius: Radius.lg,
-      backgroundColor: colors.accentLight,
-      borderWidth: 1,
-      borderColor: colors.accentBorder,
+      gap: 5,
     },
-    quickWorkoutBtnText: {
-      fontSize: 15,
+    bentoCardTitle: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    bentoPercent: {
+      fontSize: 11,
       fontWeight: '800',
-      color: colors.accent,
+      fontVariant: ['tabular-nums'],
+    },
+    bentoBigNumber: {
+      fontSize: 17,
+      fontWeight: '800',
+      color: colors.textPrimary,
+      fontVariant: ['tabular-nums'],
+      marginBottom: 8,
+    },
+    bentoBigUnit: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    waterTrack: {
+      height: 6,
+      borderRadius: Radius.full,
+      backgroundColor: colors.surfaceMuted,
+      overflow: 'hidden',
+      marginBottom: 10,
+    },
+    waterFill: {
+      height: '100%',
+      borderRadius: Radius.full,
+      backgroundColor: colors.water,
+    },
+    waterMiniRow: {
+      flexDirection: 'row',
+      gap: 5,
+    },
+    waterMiniGhost: {
+      flex: 1,
+      paddingVertical: 6,
+      borderRadius: Radius.sm,
+      backgroundColor: colors.surfaceMuted,
+      alignItems: 'center',
+    },
+    waterMiniGhostText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.textSecondary,
+      fontVariant: ['tabular-nums'],
+    },
+    waterMiniPrimary: {
+      flex: 1,
+      paddingVertical: 6,
+      borderRadius: Radius.sm,
+      backgroundColor: colors.waterBg,
+      alignItems: 'center',
+    },
+    waterMiniPrimaryText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.water,
+      fontVariant: ['tabular-nums'],
+    },
+    metaSubRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+      marginBottom: 8,
+    },
+    metaPill: {
+      backgroundColor: colors.surfaceMuted,
+      paddingHorizontal: 7,
+      paddingVertical: 4,
+      borderRadius: Radius.sm,
+    },
+    metaPillText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.textSecondary,
+      fontVariant: ['tabular-nums'],
+    },
+    bentoHintText: {
+      fontSize: 11,
+      color: colors.primary,
+      fontWeight: '600',
+    },
+    sectionHeadingRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: Spacing.sm,
+    },
+    sectionHeading: {
+      fontSize: 16,
+      fontWeight: '800',
+      color: colors.textPrimary,
+    },
+    sectionHeadingSub: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    mealCard: {
+      marginBottom: Spacing.md,
+    },
+    mealHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+    },
+    mealHeaderLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      flex: 1,
+    },
+    mealIconWrap: {
+      width: 34,
+      height: 34,
+      borderRadius: Radius.md,
+      backgroundColor: colors.primaryLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    mealTitleLine: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    mealTitle: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    mealCalories: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 1,
+      fontVariant: ['tabular-nums'],
+    },
+    mealActionRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    mealSecondaryBtn: {
+      backgroundColor: colors.surfaceMuted,
+      paddingHorizontal: 8,
+      paddingVertical: 6,
+      borderRadius: Radius.full,
+    },
+    mealSecondaryBtnText: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
+    addMealBtn: {
+      width: 30,
+      height: 30,
+      borderRadius: Radius.full,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.primaryLight,
+    },
+    emptyMealText: {
+      fontSize: 12,
+      color: colors.textMuted,
+      marginTop: Spacing.sm,
+      paddingTop: Spacing.sm,
+      borderTopWidth: 1,
+      borderTopColor: colors.borderSubtle,
+    },
+    logItemRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingTop: 10,
+      marginTop: 10,
+      borderTopWidth: 1,
+      borderTopColor: colors.borderSubtle,
+    },
+    logItemInfo: {
+      flex: 1,
+      paddingRight: 8,
+    },
+    logItemName: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: colors.textPrimary,
+    },
+    logItemMeta: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 2,
+    },
+    logItemRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    logItemKcal: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.textPrimary,
+      fontVariant: ['tabular-nums'],
     },
     quickModalBackdrop: {
       flex: 1,
@@ -538,242 +1328,5 @@ const createStyles = (colors: ThemeColors) =>
     quickTileSub: {
       fontSize: 11,
       color: colors.textSecondary,
-    },
-    dateSwitcher: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: colors.surface,
-      borderRadius: Radius.full,
-      paddingHorizontal: 8,
-      paddingVertical: 6,
-      borderWidth: 1,
-      borderColor: colors.borderSubtle,
-    },
-    dateBtn: {
-      paddingHorizontal: 4,
-    },
-    dateText: {
-      fontSize: 13,
-      fontWeight: '600',
-      color: colors.textPrimary,
-      marginHorizontal: 6,
-    },
-    sectionCard: {
-      marginBottom: Spacing.lg,
-    },
-    heroRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: Spacing.lg,
-    },
-    heroStats: {
-      flex: 1,
-      gap: 10,
-    },
-    statRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-    },
-    statLabel: {
-      fontSize: 13,
-      color: colors.textSecondary,
-    },
-    statValue: {
-      fontSize: 14,
-      fontWeight: '700',
-      color: colors.textPrimary,
-      fontVariant: ['tabular-nums'],
-    },
-    bonusNote: {
-      fontSize: 11,
-      color: colors.accent,
-      textAlign: 'right',
-      fontWeight: '600',
-    },
-    cardTitleRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: Spacing.md,
-      flexWrap: 'wrap',
-      gap: 6,
-    },
-    cardTitle: {
-      fontSize: 16,
-      fontWeight: '700',
-      color: colors.textPrimary,
-    },
-    warningPill: {
-      backgroundColor: colors.dangerBg,
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-      borderRadius: Radius.full,
-    },
-    warningPillText: {
-      fontSize: 11,
-      fontWeight: '600',
-      color: colors.danger,
-    },
-    groupSubtitle: {
-      fontSize: 12,
-      fontWeight: '600',
-      color: colors.textMuted,
-      marginBottom: Spacing.sm,
-      textTransform: 'uppercase',
-    },
-    divider: {
-      height: 1,
-      backgroundColor: colors.borderSubtle,
-      marginVertical: Spacing.md,
-    },
-    sectionHeading: {
-      fontSize: 16,
-      fontWeight: '700',
-      color: colors.textPrimary,
-      marginBottom: Spacing.sm,
-    },
-    mealCard: {
-      marginBottom: Spacing.md,
-    },
-    mealHeader: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      marginBottom: Spacing.sm,
-    },
-    mealTitle: {
-      fontSize: 15,
-      fontWeight: '700',
-      color: colors.textPrimary,
-    },
-    mealCalories: {
-      fontSize: 12,
-      color: colors.textSecondary,
-      marginTop: 2,
-    },
-    mealActionRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-    },
-    mealSecondaryBtn: {
-      backgroundColor: colors.surfaceMuted,
-      paddingHorizontal: 8,
-      paddingVertical: 6,
-      borderRadius: Radius.full,
-    },
-    mealSecondaryBtnText: {
-      fontSize: 11,
-      fontWeight: '600',
-      color: colors.textSecondary,
-    },
-    waterHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: 10,
-    },
-    waterTitleRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-    },
-    waterValue: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: colors.protein,
-    },
-    waterTrack: {
-      height: 8,
-      borderRadius: Radius.full,
-      backgroundColor: colors.surfaceMuted,
-      overflow: 'hidden',
-      marginBottom: 12,
-    },
-    waterFill: {
-      height: '100%',
-      borderRadius: Radius.full,
-      backgroundColor: colors.protein,
-    },
-    waterBtnRow: {
-      flexDirection: 'row',
-      gap: 8,
-    },
-    waterGhostBtn: {
-      flex: 1,
-      paddingVertical: 8,
-      borderRadius: Radius.md,
-      backgroundColor: colors.surfaceMuted,
-      alignItems: 'center',
-    },
-    waterGhostText: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: colors.textSecondary,
-    },
-    waterBtn: {
-      flex: 1,
-      paddingVertical: 8,
-      borderRadius: Radius.md,
-      backgroundColor: colors.proteinBg,
-      alignItems: 'center',
-    },
-    waterBtnText: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: colors.protein,
-    },
-    addMealBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: colors.primaryLight,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: Radius.full,
-      gap: 3,
-    },
-    addMealBtnText: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: colors.primaryDark,
-    },
-    emptyMealText: {
-      fontSize: 13,
-      color: colors.textMuted,
-      paddingVertical: 4,
-    },
-    logItemRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingVertical: 8,
-      borderTopWidth: 1,
-      borderTopColor: colors.borderSubtle,
-    },
-    logItemInfo: {
-      flex: 1,
-      paddingRight: 8,
-    },
-    logItemName: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: colors.textPrimary,
-    },
-    logItemMeta: {
-      fontSize: 12,
-      color: colors.textSecondary,
-      marginTop: 2,
-    },
-    logItemRight: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-    },
-    logItemKcal: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: colors.textPrimary,
     },
   });
