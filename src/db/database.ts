@@ -1416,3 +1416,48 @@ export async function deleteMealPreset(presetId: string): Promise<void> {
   const db = await getDatabase();
   await db.runAsync('DELETE FROM meal_presets WHERE id = ?', [presetId]);
 }
+
+export interface ExportDataset {
+  foodLogs: FoodLog[];
+  workoutLogs: WorkoutLog[];
+  weightLogs: WeightLog[];
+  waterLogs: WaterLog[];
+}
+
+export async function getExportDataset(
+  startDate?: string,
+  endDate?: string
+): Promise<ExportDataset> {
+  const db = await getDatabase();
+  const hasRange = Boolean(startDate && endDate);
+
+  if (hasRange && startDate && endDate) {
+    const [foodLogs, workoutLogs, weightLogs, waterLogs] = await Promise.all([
+      db.getAllAsync<FoodLog>(
+        'SELECT * FROM food_logs WHERE log_date >= ? AND log_date <= ? ORDER BY log_date ASC, created_at ASC',
+        [startDate, endDate]
+      ),
+      db.getAllAsync<WorkoutLog>(
+        'SELECT * FROM workout_logs WHERE log_date >= ? AND log_date <= ? ORDER BY log_date ASC, created_at ASC',
+        [startDate, endDate]
+      ),
+      db.getAllAsync<WeightLog>(
+        'SELECT * FROM weight_logs WHERE log_date >= ? AND log_date <= ? ORDER BY log_date ASC',
+        [startDate, endDate]
+      ),
+      db.getAllAsync<WaterLog>(
+        'SELECT * FROM water_logs WHERE log_date >= ? AND log_date <= ? ORDER BY log_date ASC',
+        [startDate, endDate]
+      ),
+    ]);
+    return { foodLogs, workoutLogs, weightLogs, waterLogs };
+  }
+
+  const [foodLogs, workoutLogs, weightLogs, waterLogs] = await Promise.all([
+    db.getAllAsync<FoodLog>('SELECT * FROM food_logs ORDER BY log_date ASC, created_at ASC'),
+    db.getAllAsync<WorkoutLog>('SELECT * FROM workout_logs ORDER BY log_date ASC, created_at ASC'),
+    db.getAllAsync<WeightLog>('SELECT * FROM weight_logs ORDER BY log_date ASC'),
+    db.getAllAsync<WaterLog>('SELECT * FROM water_logs ORDER BY log_date ASC'),
+  ]);
+  return { foodLogs, workoutLogs, weightLogs, waterLogs };
+}

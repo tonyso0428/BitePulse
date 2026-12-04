@@ -47,6 +47,7 @@
 - [前期綜合調研、競品評價與開發建議報告（Front-Step Report）](docs/front-step-report.md)
 - [中期階段復盤與運行體檢報告（Middle-Step Report）](docs/middle-step-report.md)
 - [全量食物與香港連鎖餐廳資料庫調研與建設計劃（Full Food DB Plan）](docs/full-food-database-plan.md)
+- [UI/UX 2.0 全面改良設計規劃報告（UI/UX v2 Plan）](docs/ui-ux-v2-plan.md)
 
 ## 開發日誌
 
