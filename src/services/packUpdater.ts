@@ -10,6 +10,7 @@ import localManifest from '@/data/packs/manifest.json';
 import localMonthlyNew from '@/data/packs/pack_monthly_new.json';
 import localProduce from '@/data/packs/pack_01_produce.json';
 import localBasics from '@/data/packs/pack_02_basics.json';
+import localChainsA from '@/data/packs/pack_03_hk_chains_a.json';
 
 const REMOTE_PACKS_BASE_URL =
   'https://raw.githubusercontent.com/tonyso0428/BitePulse/main/data/packs';
@@ -31,6 +32,7 @@ const LOCAL_PACK_DATA: Record<string, DataPackFoodInput[]> = {
   'pack_monthly_new.json': localMonthlyNew as DataPackFoodInput[],
   'pack_01_produce.json': localProduce as DataPackFoodInput[],
   'pack_02_basics.json': localBasics as DataPackFoodInput[],
+  'pack_03_hk_chains_a.json': localChainsA as DataPackFoodInput[],
 };
 
 export interface PackSyncSummary {
