@@ -129,11 +129,16 @@ export async function analyzeMealPhoto(params: {
     model: GEMINI_MODEL,
     store: false,
     input: [
-      { type: 'text', text: prompt },
       {
-        type: 'image',
-        data: params.base64,
-        mime_type: (params.mimeType || 'image/jpeg') as 'image/jpeg',
+        type: 'user_input',
+        content: [
+          { type: 'text', text: prompt },
+          {
+            type: 'image',
+            data: params.base64,
+            mime_type: (params.mimeType || 'image/jpeg') as 'image/jpeg',
+          },
+        ],
       },
     ],
     response_format: {
@@ -173,11 +178,16 @@ export async function ocrNutritionLabel(params: {
     model: GEMINI_MODEL,
     store: false,
     input: [
-      { type: 'text', text: prompt },
       {
-        type: 'image',
-        data: params.base64,
-        mime_type: (params.mimeType || 'image/jpeg') as 'image/jpeg',
+        type: 'user_input',
+        content: [
+          { type: 'text', text: prompt },
+          {
+            type: 'image',
+            data: params.base64,
+            mime_type: (params.mimeType || 'image/jpeg') as 'image/jpeg',
+          },
+        ],
       },
     ],
     response_format: {
