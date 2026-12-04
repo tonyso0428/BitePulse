@@ -349,10 +349,23 @@ export default function ScannerScreen() {
             <Card style={styles.resultCard}>
               <Text style={styles.resultTitle}>暫未收錄條碼：{notFoundCode}</Text>
               <Text style={styles.notFoundDesc}>
-                日本 / 香港進口或小眾商品可能尚未收錄於 Open Food Facts。你可以立即手動建檔並綁定此條碼，下次再掃即可秒出！
+                日本 / 香港進口或小眾商品可能尚未收錄於 Open Food Facts。你可以直接拍包裝背面營養成分表由 AI OCR 自動建檔，或手動輸入並綁定此條碼！
               </Text>
               <Pressable
                 style={styles.confirmBtn}
+                onPress={() => {
+                  const targetCode = notFoundCode;
+                  handleResetScan();
+                  router.replace({
+                    pathname: '/ai-assistant',
+                    params: { mode: 'ocr', barcode: targetCode },
+                  });
+                }}
+              >
+                <Text style={styles.confirmBtnText}>✨ 拍攝營養標籤 OCR 自動建檔並綁定</Text>
+              </Pressable>
+              <Pressable
+                style={styles.secondaryBtn}
                 onPress={() => {
                   const targetCode = notFoundCode;
                   handleResetScan();
@@ -362,7 +375,7 @@ export default function ScannerScreen() {
                   });
                 }}
               >
-                <Text style={styles.confirmBtnText}>手動建檔並綁定此條碼</Text>
+                <Text style={styles.secondaryBtnText}>手動建檔並綁定此條碼</Text>
               </Pressable>
               <Pressable style={styles.secondaryBtn} onPress={handleResetScan}>
                 <Text style={styles.secondaryBtnText}>重新掃描其他商品</Text>

@@ -45,6 +45,7 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
       daily_water_goal_ml INTEGER NOT NULL DEFAULT 2000,
       language TEXT NOT NULL DEFAULT 'zh-HK',
       theme_mode TEXT NOT NULL DEFAULT 'system',
+      gemini_api_key TEXT,
       updated_at TEXT NOT NULL
     );
 
@@ -129,12 +130,15 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
 
   const now = new Date().toISOString();
 
-  // 平滑迁移：为已存在的旧表补充 theme_mode 列
+  // 平滑迁移：为已存在的旧表补充 theme_mode 与 gemini_api_key 列
   const profileCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(user_profile)');
   if (!profileCols.some((c) => c.name === 'theme_mode')) {
     await db.execAsync(
       `ALTER TABLE user_profile ADD COLUMN theme_mode TEXT NOT NULL DEFAULT 'system'`
     );
+  }
+  if (!profileCols.some((c) => c.name === 'gemini_api_key')) {
+    await db.execAsync(`ALTER TABLE user_profile ADD COLUMN gemini_api_key TEXT`);
   }
 
   // 初始化默认个人档案（若不存在）
@@ -142,8 +146,8 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
     `INSERT OR IGNORE INTO user_profile (
       id, height_cm, birth_year, sex, current_weight_kg, target_weight_kg,
       body_fat_pct, activity_level, goal_type, workout_calorie_ratio,
-      daily_water_goal_ml, language, theme_mode, updated_at
-    ) VALUES (1, 172, 1995, 'male', 72, 66, NULL, 'light', 'cut', 0.5, 2000, 'zh-HK', 'system', ?)`,
+      daily_water_goal_ml, language, theme_mode, gemini_api_key, updated_at
+    ) VALUES (1, 172, 1995, 'male', 72, 66, NULL, 'light', 'cut', 0.5, 2000, 'zh-HK', 'system', NULL, ?)`,
     [now]
   );
 
@@ -231,7 +235,7 @@ export async function updateUserProfile(
       height_cm = ?, birth_year = ?, sex = ?,
       current_weight_kg = ?, target_weight_kg = ?, body_fat_pct = ?,
       activity_level = ?, goal_type = ?, workout_calorie_ratio = ?,
-      daily_water_goal_ml = ?, language = ?, theme_mode = ?, updated_at = ?
+      daily_water_goal_ml = ?, language = ?, theme_mode = ?, gemini_api_key = ?, updated_at = ?
     WHERE id = 1`,
     [
       merged.height_cm,
@@ -246,6 +250,7 @@ export async function updateUserProfile(
       merged.daily_water_goal_ml,
       merged.language,
       merged.theme_mode ?? 'system',
+      merged.gemini_api_key ?? null,
       merged.updated_at,
     ]
   );
@@ -546,7 +551,8 @@ export async function exportAllDataAsJson(): Promise<string> {
   const payload: BackupPayload = {
     schema_version: 1,
     exported_at: new Date().toISOString(),
-    user_profile: profile ?? null,
+    // 导出备份时脱敏，不把 API Key 写入明文备份
+    user_profile: profile ? { ...profile, gemini_api_key: null } : null,
     foods,
     food_logs: foodLogs,
     workout_logs: workoutLogs,
@@ -697,5 +703,98 @@ export async function importAllDataFromJson(jsonText: string): Promise<{
     foodLogs: parsed.food_logs?.length ?? 0,
     workoutLogs: parsed.workout_logs?.length ?? 0,
     weightLogs: parsed.weight_logs?.length ?? 0,
+  };
+}
+
+// === 自定义日期区间统计 ===
+
+export interface DailyAggregate {
+  log_date: string;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  fiber: number;
+  sodium: number;
+  sugar: number;
+}
+
+export interface DateRangeStats {
+  startDate: string;
+  endDate: string;
+  loggedDays: number;
+  avgCalories: number;
+  avgProtein: number;
+  avgCarbs: number;
+  avgFat: number;
+  avgFiber: number;
+  avgSodium: number;
+  avgSugar: number;
+  highSodiumDays: number;
+  highSugarDays: number;
+  totalWorkoutCalories: number;
+  workoutDays: number;
+  dailyBreakdown: DailyAggregate[];
+}
+
+export async function getDateRangeStats(
+  startDate: string,
+  endDate: string
+): Promise<DateRangeStats> {
+  const db = await getDatabase();
+
+  const dailyRows = await db.getAllAsync<DailyAggregate>(
+    `SELECT
+      log_date,
+      ROUND(SUM(calories), 0) AS calories,
+      ROUND(SUM(protein), 1) AS protein,
+      ROUND(SUM(carbs), 1) AS carbs,
+      ROUND(SUM(fat), 1) AS fat,
+      ROUND(SUM(fiber), 1) AS fiber,
+      ROUND(SUM(sodium), 0) AS sodium,
+      ROUND(SUM(sugar), 1) AS sugar
+    FROM food_logs
+    WHERE log_date >= ? AND log_date <= ?
+    GROUP BY log_date
+    ORDER BY log_date ASC`,
+    [startDate, endDate]
+  );
+
+  const workoutSummary = await db.getFirstAsync<{
+    total_kcal: number | null;
+    workout_days: number;
+  }>(
+    `SELECT
+      SUM(calories_burned) AS total_kcal,
+      COUNT(DISTINCT log_date) AS workout_days
+    FROM workout_logs
+    WHERE log_date >= ? AND log_date <= ?`,
+    [startDate, endDate]
+  );
+
+  const count = dailyRows.length;
+  const avg = (getter: (r: DailyAggregate) => number, decimals = 1) => {
+    if (count === 0) return 0;
+    const sum = dailyRows.reduce((acc, r) => acc + getter(r), 0);
+    const factor = Math.pow(10, decimals);
+    return Math.round((sum / count) * factor) / factor;
+  };
+
+  return {
+    startDate,
+    endDate,
+    loggedDays: count,
+    avgCalories: avg((r) => r.calories, 0),
+    avgProtein: avg((r) => r.protein, 1),
+    avgCarbs: avg((r) => r.carbs, 1),
+    avgFat: avg((r) => r.fat, 1),
+    avgFiber: avg((r) => r.fiber, 1),
+    avgSodium: avg((r) => r.sodium, 0),
+    avgSugar: avg((r) => r.sugar, 1),
+    highSodiumDays: dailyRows.filter((r) => r.sodium > 2000).length,
+    highSugarDays: dailyRows.filter((r) => r.sugar > 50).length,
+    totalWorkoutCalories: Math.round(workoutSummary?.total_kcal ?? 0),
+    workoutDays: workoutSummary?.workout_days ?? 0,
+    dailyBreakdown: dailyRows,
   };
 }
