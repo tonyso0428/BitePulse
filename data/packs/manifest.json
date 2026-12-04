@@ -1,12 +1,24 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-04T00:00:00Z",
+  "updated_at": "2026-12-04T11:53:35.296Z",
   "packs": [
     {
       "id": "pack_monthly_new",
       "name": "香港連鎖餐廳每月新品包",
       "version": 1,
       "file": "pack_monthly_new.json"
+    },
+    {
+      "id": "pack_01_produce",
+      "name": "全量水果、蔬菜與菌藻標準庫",
+      "version": 1,
+      "file": "pack_01_produce.json"
+    },
+    {
+      "id": "pack_02_basics",
+      "name": "全量肉蛋奶海鮮、穀物與調味標準庫",
+      "version": 1,
+      "file": "pack_02_basics.json"
     }
   ]
 }
