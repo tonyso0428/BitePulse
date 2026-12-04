@@ -32,7 +32,15 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "允許 BitePulse 使用相機掃描食品條碼與識別餐點營養。"
+          "cameraPermission": "允許 BitePulse 使用相機掃描食品條碼與識別餐點營養。",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "允許 BitePulse 存取相冊以識別餐點與營養成分表。",
+          "cameraPermission": "允許 BitePulse 使用相機拍攝餐點與營養標籤。"
         }
       ],
       [

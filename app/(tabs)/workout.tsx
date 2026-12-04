@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { Card } from '@/src/components/Card';
+import { syncHealthConnectToday } from '@/src/services/healthConnect';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
@@ -44,6 +46,22 @@ export default function WorkoutScreen() {
     [workoutLogs]
   );
 
+  const handleSyncHealthConnect = async () => {
+    const res = await syncHealthConnectToday();
+    if (!res.supported) {
+      Alert.alert('Health Connect 同步說明', res.message);
+      return;
+    }
+    if (res.activeCaloriesKcal > 0) {
+      await logWorkout({
+        name: `Health Connect 同步 (${res.stepsToday} 步)`,
+        mode: 'direct_calories',
+        durationMin: null,
+        caloriesBurned: res.activeCaloriesKcal,
+      });
+    }
+  };
+
   const handleSubmit = async () => {
     const cleanName = name.trim() || '日常運動';
     if (mode === 'direct_calories') {
@@ -76,8 +94,16 @@ export default function WorkoutScreen() {
         <Text style={styles.pageTitle}>{t('workout.title')}</Text>
 
         <Card style={styles.summaryCard}>
-          <Text style={styles.summaryLabel}>{t('workout.todayTotal')}</Text>
-          <Text style={styles.summaryValue}>{Math.round(totalBurned)} kcal</Text>
+          <View style={styles.summaryHeader}>
+            <View>
+              <Text style={styles.summaryLabel}>{t('workout.todayTotal')}</Text>
+              <Text style={styles.summaryValue}>{Math.round(totalBurned)} kcal</Text>
+            </View>
+            <Pressable style={styles.syncBtn} onPress={handleSyncHealthConnect}>
+              <Ionicons name="watch-outline" size={16} color={colors.accent} />
+              <Text style={styles.syncBtnText}>同步手錶</Text>
+            </Pressable>
+          </View>
         </Card>
 
         <Card style={styles.formCard}>
@@ -215,6 +241,27 @@ const createStyles = (colors: ThemeColors) =>
       marginBottom: Spacing.lg,
       backgroundColor: colors.accentLight,
       borderColor: colors.accentBorder,
+    },
+    summaryHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    syncBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: colors.surface,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: Radius.full,
+      borderWidth: 1,
+      borderColor: colors.accentBorder,
+    },
+    syncBtnText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.accent,
     },
     summaryLabel: {
       fontSize: 13,

@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -28,6 +28,10 @@ export default function TodayScreen() {
   const profile = useAppStore((s) => s.profile);
   const foodLogs = useAppStore((s) => s.foodLogs);
   const workoutLogs = useAppStore((s) => s.workoutLogs);
+  const waterTotalMl = useAppStore((s) => s.waterTotalMl);
+  const addWater = useAppStore((s) => s.addWater);
+  const copyYesterdayMeal = useAppStore((s) => s.copyYesterdayMeal);
+  const saveMealAsPreset = useAppStore((s) => s.saveMealAsPreset);
   const removeFoodLog = useAppStore((s) => s.removeFoodLog);
 
   const workoutBurned = useMemo(
@@ -42,9 +46,26 @@ export default function TodayScreen() {
 
   const consumed = useMemo(() => sumNutrition(foodLogs), [foodLogs]);
 
-  if (!targets) return null;
+  if (!targets || !profile) return null;
 
   const isHighSodium = consumed.sodium > targets.sodium;
+  const waterGoal = profile.daily_water_goal_ml || 2000;
+  const waterRatio = Math.min(1, waterTotalMl / waterGoal);
+
+  const handleCopyYesterday = async (meal: MealType) => {
+    const copied = await copyYesterdayMeal(meal);
+    if (copied === 0) {
+      Alert.alert('暫無可複製記錄', `昨天${t(`meals.${meal}`)}沒有飲食記錄。`);
+    }
+  };
+
+  const handleSavePreset = async (meal: MealType) => {
+    const presetName = `${t(`meals.${meal}`)}套餐 (${selectedDate.slice(5)})`;
+    const ok = await saveMealAsPreset(meal, presetName);
+    if (ok) {
+      Alert.alert('已存為組合餐模板', `「${presetName}」已加入食物庫頂部，下次可一鍵整套記錄！`);
+    }
+  };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -163,6 +184,38 @@ export default function TodayScreen() {
           />
         </Card>
 
+        {/* 今日饮水打卡卡片 */}
+        <Card style={styles.sectionCard}>
+          <View style={styles.waterHeader}>
+            <View style={styles.waterTitleRow}>
+              <Ionicons name="water" size={18} color={colors.protein} />
+              <Text style={styles.cardTitle}>今日飲水打卡</Text>
+            </View>
+            <Text style={styles.waterValue}>
+              {waterTotalMl} / {waterGoal} ml
+            </Text>
+          </View>
+          <View style={styles.waterTrack}>
+            <View
+              style={[
+                styles.waterFill,
+                { width: `${Math.round(waterRatio * 100)}%` },
+              ]}
+            />
+          </View>
+          <View style={styles.waterBtnRow}>
+            <Pressable style={styles.waterGhostBtn} onPress={() => addWater(-250)}>
+              <Text style={styles.waterGhostText}>-250ml</Text>
+            </Pressable>
+            <Pressable style={styles.waterBtn} onPress={() => addWater(250)}>
+              <Text style={styles.waterBtnText}>+250ml</Text>
+            </Pressable>
+            <Pressable style={styles.waterBtn} onPress={() => addWater(500)}>
+              <Text style={styles.waterBtnText}>+500ml</Text>
+            </Pressable>
+          </View>
+        </Card>
+
         {/* 今日餐次列表 */}
         <Text style={styles.sectionHeading}>{t('today.mealsTitle')}</Text>
         {MEAL_ORDER.map((meal) => {
@@ -176,16 +229,32 @@ export default function TodayScreen() {
                   <Text style={styles.mealTitle}>{t(`meals.${meal}`)}</Text>
                   <Text style={styles.mealCalories}>{Math.round(mealCalories)} kcal</Text>
                 </View>
-                <Pressable
-                  style={styles.addMealBtn}
-                  onPress={() => {
-                    setSelectedMealType(meal);
-                    router.push('/(tabs)/food');
-                  }}
-                >
-                  <Ionicons name="add" size={16} color={colors.primaryDark} />
-                  <Text style={styles.addMealBtnText}>{t('today.addFood')}</Text>
-                </Pressable>
+                <View style={styles.mealActionRow}>
+                  <Pressable
+                    style={styles.mealSecondaryBtn}
+                    onPress={() => handleCopyYesterday(meal)}
+                  >
+                    <Text style={styles.mealSecondaryBtnText}>複製昨日</Text>
+                  </Pressable>
+                  {mealLogs.length > 0 && (
+                    <Pressable
+                      style={styles.mealSecondaryBtn}
+                      onPress={() => handleSavePreset(meal)}
+                    >
+                      <Text style={styles.mealSecondaryBtnText}>存為套餐</Text>
+                    </Pressable>
+                  )}
+                  <Pressable
+                    style={styles.addMealBtn}
+                    onPress={() => {
+                      setSelectedMealType(meal);
+                      router.push('/(tabs)/food');
+                    }}
+                  >
+                    <Ionicons name="add" size={16} color={colors.primaryDark} />
+                    <Text style={styles.addMealBtnText}>{t('today.addFood')}</Text>
+                  </Pressable>
+                </View>
               </View>
 
               {mealLogs.length === 0 ? (
@@ -352,6 +421,78 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 12,
       color: colors.textSecondary,
       marginTop: 2,
+    },
+    mealActionRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    mealSecondaryBtn: {
+      backgroundColor: colors.surfaceMuted,
+      paddingHorizontal: 8,
+      paddingVertical: 6,
+      borderRadius: Radius.full,
+    },
+    mealSecondaryBtnText: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
+    waterHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 10,
+    },
+    waterTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    waterValue: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.protein,
+    },
+    waterTrack: {
+      height: 8,
+      borderRadius: Radius.full,
+      backgroundColor: colors.surfaceMuted,
+      overflow: 'hidden',
+      marginBottom: 12,
+    },
+    waterFill: {
+      height: '100%',
+      borderRadius: Radius.full,
+      backgroundColor: colors.protein,
+    },
+    waterBtnRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    waterGhostBtn: {
+      flex: 1,
+      paddingVertical: 8,
+      borderRadius: Radius.md,
+      backgroundColor: colors.surfaceMuted,
+      alignItems: 'center',
+    },
+    waterGhostText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textSecondary,
+    },
+    waterBtn: {
+      flex: 1,
+      paddingVertical: 8,
+      borderRadius: Radius.md,
+      backgroundColor: colors.proteinBg,
+      alignItems: 'center',
+    },
+    waterBtnText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.protein,
     },
     addMealBtn: {
       flexDirection: 'row',

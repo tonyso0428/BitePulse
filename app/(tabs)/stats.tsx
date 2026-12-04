@@ -17,7 +17,11 @@ import { Card } from '@/src/components/Card';
 import { WeightTrendChart } from '@/src/components/WeightTrendChart';
 import { DateRangeStats, getDateRangeStats } from '@/src/db/database';
 import { generatePeriodCoachingUnified, hasConfiguredAIKey } from '@/src/services/ai';
-import { calculateDailyTargets, calculateWeightMovingAverage } from '@/src/services/tdee';
+import {
+  calculateAdaptiveTDEE,
+  calculateDailyTargets,
+  calculateWeightMovingAverage,
+} from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
@@ -42,6 +46,9 @@ export default function StatsScreen() {
   const [startDate, setStartDate] = useState(shiftDateISO(todayISO, -6));
   const [endDate, setEndDate] = useState(todayISO);
   const [rangeStats, setRangeStats] = useState<DateRangeStats | null>(null);
+  const [adaptiveIntakeRows, setAdaptiveIntakeRows] = useState<
+    Array<{ log_date: string; calories: number }>
+  >([]);
 
   // AI 周期复盘状态
   const [coachingLoading, setCoachingLoading] = useState(false);
@@ -59,9 +66,25 @@ export default function StatsScreen() {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
       return;
     }
-    const stats = await getDateRangeStats(startDate, endDate);
+    const now = formatDateISO();
+    const [stats, recent28] = await Promise.all([
+      getDateRangeStats(startDate, endDate),
+      getDateRangeStats(shiftDateISO(now, -27), now),
+    ]);
     setRangeStats(stats);
+    setAdaptiveIntakeRows(
+      recent28.dailyBreakdown.map((d) => ({ log_date: d.log_date, calories: d.calories }))
+    );
   }, [startDate, endDate]);
+
+  const adaptiveTdee = useMemo(() => {
+    if (!targets) return null;
+    return calculateAdaptiveTDEE({
+      dailyIntakeRows: adaptiveIntakeRows,
+      weightTrend: trendPoints,
+      formulaTdee: targets.tdee,
+    });
+  }, [adaptiveIntakeRows, trendPoints, targets]);
 
   useEffect(() => {
     loadRangeStats();
@@ -151,6 +174,35 @@ export default function StatsScreen() {
             </Text>
           </Card>
         </View>
+
+        {/* 自适应真实 TDEE 卡片（对标 MacroFactor） */}
+        {adaptiveTdee && (
+          <Card style={styles.sectionCard}>
+            <View style={styles.adaptiveHeader}>
+              <Text style={styles.cardTitle}>自適應真實 TDEE</Text>
+              <View style={styles.adaptiveBadge}>
+                <Text style={styles.adaptiveBadgeText}>
+                  {adaptiveTdee.ready ? '已校準' : '累積數據中'}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.adaptiveRow}>
+              <View>
+                <Text style={styles.statTileLabel}>反推真實消耗</Text>
+                <Text style={styles.adaptiveValue}>{adaptiveTdee.estimatedTdee} kcal</Text>
+              </View>
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={styles.statTileLabel}>公式估算對比</Text>
+                <Text style={styles.adaptiveCompare}>
+                  {adaptiveTdee.formulaTdee} kcal (
+                  {adaptiveTdee.deltaFromFormula >= 0 ? '+' : ''}
+                  {adaptiveTdee.deltaFromFormula})
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.emptyText}>{adaptiveTdee.reason}</Text>
+          </Card>
+        )}
 
         {/* 自由日期区间统计 + AI 周期复盘 */}
         <Card style={styles.sectionCard}>
@@ -340,6 +392,41 @@ const createStyles = (colors: ThemeColors) =>
       fontWeight: '700',
       color: colors.textPrimary,
       marginBottom: Spacing.md,
+    },
+    adaptiveHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: Spacing.sm,
+    },
+    adaptiveBadge: {
+      backgroundColor: colors.primaryLight,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: Radius.full,
+    },
+    adaptiveBadgeText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.primaryDark,
+    },
+    adaptiveRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'flex-end',
+      marginBottom: 8,
+    },
+    adaptiveValue: {
+      fontSize: 24,
+      fontWeight: '800',
+      color: colors.primaryDark,
+      marginTop: 2,
+    },
+    adaptiveCompare: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.textSecondary,
+      marginTop: 2,
     },
     presetRow: {
       flexDirection: 'row',

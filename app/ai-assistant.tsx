@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -93,20 +94,27 @@ export default function AIAssistantScreen() {
       const pickerResult = useCamera
         ? await ImagePicker.launchCameraAsync({
             mediaTypes: ['images'],
-            quality: 0.7,
-            base64: true,
+            quality: 0.85,
           })
         : await ImagePicker.launchImageLibraryAsync({
             mediaTypes: ['images'],
-            quality: 0.7,
-            base64: true,
+            quality: 0.85,
           });
 
       if (pickerResult.canceled || !pickerResult.assets?.[0]) return;
       const asset = pickerResult.assets[0];
-      setImageUri(asset.uri);
-      setImageBase64(asset.base64 ?? null);
-      setImageMime(asset.mimeType ?? 'image/jpeg');
+
+      // 自动缩放高像素原图至宽度 <= 1024px，加快视觉模型识别速度并节省 Token
+      const actions = asset.width && asset.width > 1024 ? [{ resize: { width: 1024 } }] : [];
+      const manipulated = await ImageManipulator.manipulateAsync(asset.uri, actions, {
+        compress: 0.72,
+        format: ImageManipulator.SaveFormat.JPEG,
+        base64: true,
+      });
+
+      setImageUri(manipulated.uri);
+      setImageBase64(manipulated.base64 ?? null);
+      setImageMime('image/jpeg');
       setResult(null);
     } catch {
       Alert.alert('讀取圖片失敗', '請重試選取或拍攝圖片。');

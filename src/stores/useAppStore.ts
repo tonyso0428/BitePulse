@@ -2,12 +2,19 @@ import { create } from 'zustand';
 import i18n from '@/src/i18n';
 import {
   addFoodLog,
+  addWaterLog,
   addWeightLog,
   addWorkoutLog,
+  applyMealPresetToDate,
+  copyMealLogsFromDate,
+  createMealPreset,
   deleteFoodLog,
+  deleteMealPreset,
   deleteWorkoutLog,
   getFoodLogsByDate,
+  getMealPresets,
   getUserProfile,
+  getWaterTotalByDate,
   getWeightLogs,
   getWorkoutLogsByDate,
   updateUserProfile,
@@ -17,6 +24,7 @@ import {
   AppLanguage,
   FoodItem,
   FoodLog,
+  MealPreset,
   MealType,
   ThemeMode,
   UnitMode,
@@ -36,6 +44,8 @@ interface AppState {
   foodLogs: FoodLog[];
   workoutLogs: WorkoutLog[];
   weightLogs: WeightLog[];
+  waterTotalMl: number;
+  mealPresets: MealPreset[];
 
   bootstrap: () => Promise<void>;
   setSelectedDate: (date: string) => Promise<void>;
@@ -60,6 +70,11 @@ interface AppState {
   removeWorkoutLog: (id: string) => Promise<void>;
 
   logWeight: (weightKg: number, bodyFatPct?: number | null, note?: string | null) => Promise<void>;
+  addWater: (deltaMl: number) => Promise<void>;
+  copyYesterdayMeal: (mealType: MealType) => Promise<number>;
+  saveMealAsPreset: (mealType: MealType, presetName: string) => Promise<boolean>;
+  applyMealPreset: (presetId: string, mealType?: MealType) => Promise<number>;
+  removeMealPreset: (presetId: string) => Promise<void>;
   patchProfile: (patch: Partial<Omit<UserProfile, 'id' | 'updated_at'>>) => Promise<void>;
   setLanguage: (lang: AppLanguage) => Promise<void>;
   setThemeMode: (mode: ThemeMode) => Promise<void>;
@@ -73,16 +88,20 @@ export const useAppStore = create<AppState>((set, get) => ({
   foodLogs: [],
   workoutLogs: [],
   weightLogs: [],
+  waterTotalMl: 0,
+  mealPresets: [],
 
   bootstrap: async () => {
     const profile = await getUserProfile();
     await i18n.changeLanguage(profile.language);
 
     const today = get().selectedDate;
-    const [foodLogs, workoutLogs, weightLogs] = await Promise.all([
+    const [foodLogs, workoutLogs, weightLogs, waterTotalMl, mealPresets] = await Promise.all([
       getFoodLogsByDate(today),
       getWorkoutLogsByDate(today),
       getWeightLogs(60),
+      getWaterTotalByDate(today),
+      getMealPresets(),
     ]);
 
     set({
@@ -91,6 +110,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       foodLogs,
       workoutLogs,
       weightLogs,
+      waterTotalMl,
+      mealPresets,
     });
   },
 
@@ -110,11 +131,12 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   refreshDayData: async (date?: string) => {
     const targetDate = date ?? get().selectedDate;
-    const [foodLogs, workoutLogs] = await Promise.all([
+    const [foodLogs, workoutLogs, waterTotalMl] = await Promise.all([
       getFoodLogsByDate(targetDate),
       getWorkoutLogsByDate(targetDate),
+      getWaterTotalByDate(targetDate),
     ]);
-    set({ foodLogs, workoutLogs });
+    set({ foodLogs, workoutLogs, waterTotalMl });
   },
 
   logFoodItem: async ({ food, mealType, quantity = 1, unitMode = 'serving' }) => {
@@ -173,6 +195,67 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     const [profile, weightLogs] = await Promise.all([getUserProfile(), getWeightLogs(60)]);
     set({ profile, weightLogs });
+  },
+
+  addWater: async (deltaMl: number) => {
+    const targetDate = get().selectedDate;
+    const updatedTotal = await addWaterLog(targetDate, deltaMl);
+    set({ waterTotalMl: updatedTotal });
+  },
+
+  copyYesterdayMeal: async (mealType: MealType) => {
+    const targetDate = get().selectedDate;
+    const yesterday = shiftDateISO(targetDate, -1);
+    const copiedCount = await copyMealLogsFromDate(yesterday, targetDate, mealType);
+    if (copiedCount > 0) {
+      await get().refreshDayData(targetDate);
+    }
+    return copiedCount;
+  },
+
+  saveMealAsPreset: async (mealType: MealType, presetName: string) => {
+    const mealLogs = get().foodLogs.filter((item) => item.meal_type === mealType);
+    if (mealLogs.length === 0) return false;
+
+    const items = mealLogs.map((log) => ({
+      food_id: log.food_id,
+      food_name_snapshot: log.food_name_snapshot,
+      brand_snapshot: log.brand_snapshot,
+      quantity: log.quantity,
+      unit_mode: log.unit_mode,
+      serving_label: log.serving_label,
+      serving_grams: log.serving_grams,
+      calories: log.calories,
+      protein: log.protein,
+      carbs: log.carbs,
+      fat: log.fat,
+      fiber: log.fiber,
+      sodium: log.sodium,
+      sugar: log.sugar,
+    }));
+
+    await createMealPreset(presetName, items);
+    const mealPresets = await getMealPresets();
+    set({ mealPresets });
+    return true;
+  },
+
+  applyMealPreset: async (presetId: string, mealType?: MealType) => {
+    const state = get();
+    const targetMeal = mealType ?? state.selectedMealType;
+    const count = await applyMealPresetToDate(presetId, state.selectedDate, targetMeal);
+    if (count > 0) {
+      const mealPresets = await getMealPresets();
+      set({ mealPresets });
+      await get().refreshDayData(state.selectedDate);
+    }
+    return count;
+  },
+
+  removeMealPreset: async (presetId: string) => {
+    await deleteMealPreset(presetId);
+    const mealPresets = await getMealPresets();
+    set({ mealPresets });
   },
 
   patchProfile: async (patch) => {

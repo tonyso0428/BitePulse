@@ -32,12 +32,16 @@ export default function FoodLibraryScreen() {
   const selectedMealType = useAppStore((s) => s.selectedMealType);
   const setSelectedMealType = useAppStore((s) => s.setSelectedMealType);
   const logFoodItem = useAppStore((s) => s.logFoodItem);
+  const mealPresets = useAppStore((s) => s.mealPresets);
+  const applyMealPreset = useAppStore((s) => s.applyMealPreset);
+  const removeMealPreset = useAppStore((s) => s.removeMealPreset);
 
   const [query, setQuery] = useState('');
   const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
   const [brands, setBrands] = useState<string[]>([]);
   const [foods, setFoods] = useState<FoodItem[]>([]);
   const [lastLoggedId, setLastLoggedId] = useState<string | null>(null);
+  const [lastAppliedPresetId, setLastAppliedPresetId] = useState<string | null>(null);
 
   const loadFoods = useCallback(async () => {
     const [brandList, foodList] = await Promise.all([
@@ -63,6 +67,12 @@ export default function FoodLibraryScreen() {
     setLastLoggedId(food.id);
     setTimeout(() => setLastLoggedId(null), 900);
     await loadFoods();
+  };
+
+  const handleApplyPreset = async (presetId: string) => {
+    await applyMealPreset(presetId, selectedMealType);
+    setLastAppliedPresetId(presetId);
+    setTimeout(() => setLastAppliedPresetId(null), 900);
   };
 
   const handleTogglePin = async (foodId: string) => {
@@ -153,6 +163,42 @@ export default function FoodLibraryScreen() {
             );
           })}
         </ScrollView>
+
+        {/* 常吃组合餐模板快捷区 */}
+        {mealPresets.length > 0 && (
+          <View style={styles.presetSection}>
+            <Text style={styles.presetSectionTitle}>常吃組合餐模板（一鍵整套記錄）</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.presetRow}
+            >
+              {mealPresets.map((preset) => {
+                const applied = lastAppliedPresetId === preset.id;
+                return (
+                  <View key={preset.id} style={styles.presetCard}>
+                    <Pressable
+                      style={styles.presetMain}
+                      onPress={() => handleApplyPreset(preset.id)}
+                    >
+                      <Text style={styles.presetName} numberOfLines={1}>
+                        {applied ? '✓ 已記錄' : preset.name}
+                      </Text>
+                      <Text style={styles.presetKcal}>{Math.round(preset.total_calories)} kcal</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => removeMealPreset(preset.id)}
+                      hitSlop={6}
+                      style={{ paddingLeft: 6 }}
+                    >
+                      <Ionicons name="close-circle-outline" size={16} color={colors.textMuted} />
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
 
         <FlatList
           data={foods}
@@ -384,6 +430,42 @@ const createStyles = (colors: ThemeColors) =>
     },
     brandTextActive: {
       color: colors.textInverse,
+    },
+    presetSection: {
+      marginBottom: Spacing.md,
+    },
+    presetSectionTitle: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textSecondary,
+      marginBottom: 6,
+    },
+    presetRow: {
+      gap: 8,
+    },
+    presetCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.primaryLight,
+      borderWidth: 1,
+      borderColor: colors.primary,
+      borderRadius: Radius.md,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      maxWidth: 200,
+    },
+    presetMain: {
+      flexShrink: 1,
+    },
+    presetName: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.primaryDark,
+    },
+    presetKcal: {
+      fontSize: 11,
+      color: colors.textSecondary,
+      marginTop: 2,
     },
     listContent: {
       paddingBottom: 28,
