@@ -13,6 +13,7 @@ import localBasics from '@/data/packs/pack_02_basics.json';
 import localChainsA from '@/data/packs/pack_03_hk_chains_a.json';
 import localChainsB from '@/data/packs/pack_04_hk_chains_b.json';
 import localChainsC from '@/data/packs/pack_05_hk_chains_c.json';
+import localPackagedHkJp from '@/data/packs/pack_06_packaged_hk_jp.json';
 
 const REMOTE_PACKS_BASE_URL =
   'https://raw.githubusercontent.com/tonyso0428/BitePulse/main/data/packs';
@@ -37,6 +38,7 @@ const LOCAL_PACK_DATA: Record<string, DataPackFoodInput[]> = {
   'pack_03_hk_chains_a.json': localChainsA as DataPackFoodInput[],
   'pack_04_hk_chains_b.json': localChainsB as DataPackFoodInput[],
   'pack_05_hk_chains_c.json': localChainsC as DataPackFoodInput[],
+  'pack_06_packaged_hk_jp.json': localPackagedHkJp as DataPackFoodInput[],
 };
 
 export interface PackSyncSummary {
