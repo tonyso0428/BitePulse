@@ -1,14 +1,31 @@
-import React, { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Alert,
+  Pressable,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { Card } from '@/src/components/Card';
+import { exportAllDataAsJson, importAllDataFromJson } from '@/src/db/database';
 import { calculateDailyTargets } from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
-import { AppLanguage, GoalType, ThemeMode, WorkoutCalorieRatio } from '@/src/types/models';
+import {
+  ActivityLevel,
+  AppLanguage,
+  BiologicalSex,
+  GoalType,
+  ThemeMode,
+  WorkoutCalorieRatio,
+} from '@/src/types/models';
 
 const LANGUAGES: Array<{ code: AppLanguage; label: string }> = [
   { code: 'zh-HK', label: '繁體中文（香港）' },
@@ -16,10 +33,21 @@ const LANGUAGES: Array<{ code: AppLanguage; label: string }> = [
   { code: 'en', label: 'English' },
 ];
 
-const THEME_MODES: Array<{ code: ThemeMode; icon: 'phone-portrait-outline' | 'sunny-outline' | 'moon-outline' }> = [
+const THEME_MODES: Array<{
+  code: ThemeMode;
+  icon: 'phone-portrait-outline' | 'sunny-outline' | 'moon-outline';
+}> = [
   { code: 'system', icon: 'phone-portrait-outline' },
   { code: 'light', icon: 'sunny-outline' },
   { code: 'dark', icon: 'moon-outline' },
+];
+
+const ACTIVITY_OPTIONS: Array<{ code: ActivityLevel; label: string }> = [
+  { code: 'sedentary', label: '久坐' },
+  { code: 'light', label: '輕度活動' },
+  { code: 'moderate', label: '中度活動' },
+  { code: 'active', label: '經常運動' },
+  { code: 'very_active', label: '高強度訓練' },
 ];
 
 const GOALS: GoalType[] = ['cut', 'recomp', 'maintain', 'bulk'];
@@ -34,6 +62,39 @@ export default function SettingsScreen() {
   const patchProfile = useAppStore((s) => s.patchProfile);
   const setLanguage = useAppStore((s) => s.setLanguage);
   const setThemeMode = useAppStore((s) => s.setThemeMode);
+  const bootstrap = useAppStore((s) => s.bootstrap);
+
+  // 个人身体资料编辑状态
+  const [sex, setSex] = useState<BiologicalSex>(profile?.sex ?? 'male');
+  const [heightStr, setHeightStr] = useState(String(profile?.height_cm ?? 172));
+  const [birthYearStr, setBirthYearStr] = useState(String(profile?.birth_year ?? 1995));
+  const [weightStr, setWeightStr] = useState(String(profile?.current_weight_kg ?? 72));
+  const [targetWeightStr, setTargetWeightStr] = useState(String(profile?.target_weight_kg ?? 66));
+  const [bodyFatStr, setBodyFatStr] = useState(
+    profile?.body_fat_pct !== null && profile?.body_fat_pct !== undefined
+      ? String(profile.body_fat_pct)
+      : ''
+  );
+  const [activityLevel, setActivityLevel] = useState<ActivityLevel>(
+    profile?.activity_level ?? 'light'
+  );
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  // JSON 备份恢复状态
+  const [showImportBox, setShowImportBox] = useState(false);
+  const [importJson, setImportJson] = useState('');
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!profile) return;
+    setSex(profile.sex);
+    setHeightStr(String(profile.height_cm));
+    setBirthYearStr(String(profile.birth_year));
+    setWeightStr(String(profile.current_weight_kg));
+    setTargetWeightStr(String(profile.target_weight_kg));
+    setBodyFatStr(profile.body_fat_pct !== null ? String(profile.body_fat_pct) : '');
+    setActivityLevel(profile.activity_level);
+  }, [profile]);
 
   const targets = useMemo(() => {
     if (!profile) return null;
@@ -41,6 +102,68 @@ export default function SettingsScreen() {
   }, [profile]);
 
   if (!profile || !targets) return null;
+
+  const handleSaveBodyProfile = async () => {
+    const height = Number(heightStr);
+    const birthYear = Number(birthYearStr);
+    const currentWeight = Number(weightStr);
+    const targetWeight = Number(targetWeightStr);
+    const bodyFat = bodyFatStr.trim() ? Number(bodyFatStr) : null;
+
+    if (!Number.isFinite(height) || height < 100 || height > 240) {
+      Alert.alert('數值無效', '請輸入合理身高（100–240 cm）');
+      return;
+    }
+    if (!Number.isFinite(birthYear) || birthYear < 1925 || birthYear > 2020) {
+      Alert.alert('數值無效', '請輸入合理出生年份');
+      return;
+    }
+    if (!Number.isFinite(currentWeight) || currentWeight < 25 || currentWeight > 250) {
+      Alert.alert('數值無效', '請輸入合理體重（25–250 kg）');
+      return;
+    }
+
+    await patchProfile({
+      sex,
+      height_cm: height,
+      birth_year: Math.round(birthYear),
+      current_weight_kg: currentWeight,
+      target_weight_kg: Number.isFinite(targetWeight) && targetWeight > 25 ? targetWeight : currentWeight,
+      body_fat_pct: bodyFat !== null && Number.isFinite(bodyFat) ? bodyFat : null,
+      activity_level: activityLevel,
+    });
+
+    setSavedNotice(true);
+    setTimeout(() => setSavedNotice(false), 1800);
+  };
+
+  const handleExportBackup = async () => {
+    try {
+      const json = await exportAllDataAsJson();
+      await Share.share({
+        title: 'BitePulse JSON 備份',
+        message: json,
+      });
+      setBackupStatus('已匯出 JSON 備份內容，可儲存至備忘錄或雲端硬碟。');
+    } catch {
+      setBackupStatus('匯出失敗，請重試。');
+    }
+  };
+
+  const handleImportBackup = async () => {
+    if (!importJson.trim()) return;
+    try {
+      const stats = await importAllDataFromJson(importJson.trim());
+      await bootstrap();
+      setImportJson('');
+      setShowImportBox(false);
+      setBackupStatus(
+        `還原成功：自訂食物 ${stats.foods} 筆、飲食 ${stats.foodLogs} 筆、運動 ${stats.workoutLogs} 筆、體重 ${stats.weightLogs} 筆。`
+      );
+    } catch (err) {
+      Alert.alert('還原失敗', err instanceof Error ? err.message : '請確認貼上的 JSON 格式完整無誤。');
+    }
+  };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -73,7 +196,7 @@ export default function SettingsScreen() {
           </View>
         </Card>
 
-        {/* 动态 TDEE 公式概览 */}
+        {/* 动态 TDEE 与身体资料表单 */}
         <Card style={styles.sectionCard}>
           <Text style={styles.cardTitle}>{t('settings.profileSection')}</Text>
           <View style={styles.formulaGrid}>
@@ -86,6 +209,101 @@ export default function SettingsScreen() {
               <Text style={styles.formulaValue}>{targets.tdee} kcal</Text>
             </View>
           </View>
+
+          <Text style={styles.fieldLabel}>生理性別</Text>
+          <View style={styles.chipRow}>
+            {(['male', 'female'] as BiologicalSex[]).map((s) => {
+              const active = sex === s;
+              return (
+                <Pressable
+                  key={s}
+                  style={[styles.chip, active && styles.chipActive]}
+                  onPress={() => setSex(s)}
+                >
+                  <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                    {s === 'male' ? '男' : '女'}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <View style={styles.twoCol}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLabel}>身高 (cm)</Text>
+              <TextInput
+                style={styles.input}
+                value={heightStr}
+                onChangeText={setHeightStr}
+                keyboardType="decimal-pad"
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLabel}>出生年份</Text>
+              <TextInput
+                style={styles.input}
+                value={birthYearStr}
+                onChangeText={setBirthYearStr}
+                keyboardType="number-pad"
+              />
+            </View>
+          </View>
+
+          <View style={styles.threeCol}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLabel}>目前體重 (kg)</Text>
+              <TextInput
+                style={styles.input}
+                value={weightStr}
+                onChangeText={setWeightStr}
+                keyboardType="decimal-pad"
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLabel}>目標體重 (kg)</Text>
+              <TextInput
+                style={styles.input}
+                value={targetWeightStr}
+                onChangeText={setTargetWeightStr}
+                keyboardType="decimal-pad"
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fieldLabel}>體脂 % (選填)</Text>
+              <TextInput
+                style={styles.input}
+                value={bodyFatStr}
+                onChangeText={setBodyFatStr}
+                keyboardType="decimal-pad"
+                placeholder="如 18"
+                placeholderTextColor={colors.textMuted}
+              />
+            </View>
+          </View>
+
+          <Text style={styles.fieldLabel}>日常活動量</Text>
+          <View style={styles.chipRow}>
+            {ACTIVITY_OPTIONS.map((opt) => {
+              const active = activityLevel === opt.code;
+              return (
+                <Pressable
+                  key={opt.code}
+                  style={[styles.chip, active && styles.chipActive]}
+                  onPress={() => setActivityLevel(opt.code)}
+                >
+                  <Text style={[styles.chipText, active && styles.chipTextActive]}>{opt.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <Pressable style={styles.saveProfileBtn} onPress={handleSaveBodyProfile}>
+            <Text style={styles.saveProfileBtnText}>
+              {savedNotice ? '✓ 已儲存並更新 TDEE' : '儲存身體資料並重算目標'}
+            </Text>
+          </Pressable>
+
+          <View style={styles.divider} />
 
           <Text style={styles.fieldLabel}>{t('settings.goalType')}</Text>
           <View style={styles.chipRow}>
@@ -124,6 +342,44 @@ export default function SettingsScreen() {
           </View>
         </Card>
 
+        {/* JSON 一键备份与恢复 */}
+        <Card style={styles.sectionCard}>
+          <Text style={styles.cardTitle}>本地資料備份與還原（JSON）</Text>
+          <View style={styles.backupBtnRow}>
+            <Pressable style={styles.exportBtn} onPress={handleExportBackup}>
+              <Ionicons name="share-outline" size={16} color={colors.textInverse} />
+              <Text style={styles.exportBtnText}>匯出 JSON 備份</Text>
+            </Pressable>
+            <Pressable
+              style={styles.importToggleBtn}
+              onPress={() => setShowImportBox((v) => !v)}
+            >
+              <Ionicons name="download-outline" size={16} color={colors.primaryDark} />
+              <Text style={styles.importToggleText}>從 JSON 還原</Text>
+            </Pressable>
+          </View>
+
+          {showImportBox && (
+            <View style={styles.importBox}>
+              <TextInput
+                style={styles.jsonTextarea}
+                multiline
+                numberOfLines={5}
+                value={importJson}
+                onChangeText={setImportJson}
+                placeholder='在此貼上先前匯出的 BitePulse JSON 備份內容...'
+                placeholderTextColor={colors.textMuted}
+                textAlignVertical="top"
+              />
+              <Pressable style={styles.saveProfileBtn} onPress={handleImportBackup}>
+                <Text style={styles.saveProfileBtnText}>確認覆蓋並還原資料</Text>
+              </Pressable>
+            </View>
+          )}
+
+          {backupStatus && <Text style={styles.backupStatus}>{backupStatus}</Text>}
+        </Card>
+
         {/* 三语切换 */}
         <Card style={styles.sectionCard}>
           <Text style={styles.cardTitle}>{t('settings.languageSection')}</Text>
@@ -145,8 +401,6 @@ export default function SettingsScreen() {
             })}
           </View>
         </Card>
-
-        <Text style={styles.hintText}>{t('settings.backupHint')}</Text>
       </ScrollView>
     </SafeAreaView>
   );
@@ -160,7 +414,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     content: {
       padding: Spacing.lg,
-      paddingBottom: 32,
+      paddingBottom: 40,
     },
     pageTitle: {
       fontSize: 22,
@@ -208,7 +462,7 @@ const createStyles = (colors: ThemeColors) =>
     formulaGrid: {
       flexDirection: 'row',
       gap: 10,
-      marginBottom: Spacing.md,
+      marginBottom: Spacing.sm,
     },
     formulaBox: {
       flex: 1,
@@ -228,11 +482,29 @@ const createStyles = (colors: ThemeColors) =>
       marginTop: 4,
     },
     fieldLabel: {
-      fontSize: 13,
+      fontSize: 12,
       fontWeight: '600',
       color: colors.textSecondary,
       marginTop: Spacing.sm,
-      marginBottom: Spacing.sm,
+      marginBottom: 6,
+    },
+    twoCol: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    threeCol: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    input: {
+      height: 40,
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: Radius.md,
+      paddingHorizontal: 10,
+      fontSize: 14,
+      color: colors.textPrimary,
     },
     chipRow: {
       flexDirection: 'row',
@@ -240,8 +512,8 @@ const createStyles = (colors: ThemeColors) =>
       gap: 8,
     },
     chip: {
-      paddingHorizontal: 14,
-      paddingVertical: 8,
+      paddingHorizontal: 13,
+      paddingVertical: 7,
       borderRadius: Radius.full,
       backgroundColor: colors.surfaceMuted,
     },
@@ -249,12 +521,83 @@ const createStyles = (colors: ThemeColors) =>
       backgroundColor: colors.primary,
     },
     chipText: {
-      fontSize: 13,
+      fontSize: 12,
       fontWeight: '600',
       color: colors.textSecondary,
     },
     chipTextActive: {
       color: colors.textInverse,
+    },
+    saveProfileBtn: {
+      marginTop: Spacing.md,
+      backgroundColor: colors.primary,
+      borderRadius: Radius.md,
+      height: 42,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    saveProfileBtnText: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.textInverse,
+    },
+    divider: {
+      height: 1,
+      backgroundColor: colors.borderSubtle,
+      marginVertical: Spacing.md,
+    },
+    backupBtnRow: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    exportBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      backgroundColor: colors.primary,
+      height: 42,
+      borderRadius: Radius.md,
+    },
+    exportBtnText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.textInverse,
+    },
+    importToggleBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      backgroundColor: colors.primaryLight,
+      height: 42,
+      borderRadius: Radius.md,
+    },
+    importToggleText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.primaryDark,
+    },
+    importBox: {
+      marginTop: Spacing.md,
+    },
+    jsonTextarea: {
+      minHeight: 110,
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: Radius.md,
+      padding: 10,
+      fontSize: 12,
+      color: colors.textPrimary,
+    },
+    backupStatus: {
+      marginTop: 10,
+      fontSize: 12,
+      color: colors.primaryDark,
+      lineHeight: 18,
     },
     langList: {
       gap: 8,
@@ -286,12 +629,5 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 15,
       fontWeight: '800',
       color: colors.primaryDark,
-    },
-    hintText: {
-      fontSize: 12,
-      color: colors.textMuted,
-      textAlign: 'center',
-      lineHeight: 18,
-      paddingHorizontal: 12,
     },
   });

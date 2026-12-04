@@ -292,6 +292,17 @@ export async function getDistinctBrands(): Promise<string[]> {
   return rows.map((r) => r.brand_or_chain);
 }
 
+export async function findFoodByBarcode(barcode: string): Promise<FoodItem | null> {
+  const db = await getDatabase();
+  const clean = barcode.trim();
+  if (!clean) return null;
+  const row = await db.getFirstAsync<FoodItem>(
+    'SELECT * FROM foods WHERE barcode = ? LIMIT 1',
+    [clean]
+  );
+  return row ?? null;
+}
+
 export async function toggleFoodPinned(foodId: string): Promise<void> {
   const db = await getDatabase();
   await db.runAsync(
@@ -507,5 +518,184 @@ export async function addWeightLog(input: {
     body_fat_pct: input.body_fat_pct ?? null,
     note: input.note ?? null,
     created_at: now,
+  };
+}
+
+// === JSON 备份与恢复 ===
+
+export interface BackupPayload {
+  schema_version: number;
+  exported_at: string;
+  user_profile: UserProfile | null;
+  foods: FoodItem[];
+  food_logs: FoodLog[];
+  workout_logs: WorkoutLog[];
+  weight_logs: WeightLog[];
+}
+
+export async function exportAllDataAsJson(): Promise<string> {
+  const db = await getDatabase();
+  const [profile, foods, foodLogs, workoutLogs, weightLogs] = await Promise.all([
+    db.getFirstAsync<UserProfile>('SELECT * FROM user_profile WHERE id = 1'),
+    db.getAllAsync<FoodItem>("SELECT * FROM foods WHERE source != 'seed_hk'"),
+    db.getAllAsync<FoodLog>('SELECT * FROM food_logs ORDER BY log_date ASC'),
+    db.getAllAsync<WorkoutLog>('SELECT * FROM workout_logs ORDER BY log_date ASC'),
+    db.getAllAsync<WeightLog>('SELECT * FROM weight_logs ORDER BY log_date ASC'),
+  ]);
+
+  const payload: BackupPayload = {
+    schema_version: 1,
+    exported_at: new Date().toISOString(),
+    user_profile: profile ?? null,
+    foods,
+    food_logs: foodLogs,
+    workout_logs: workoutLogs,
+    weight_logs: weightLogs,
+  };
+
+  return JSON.stringify(payload, null, 2);
+}
+
+export async function importAllDataFromJson(jsonText: string): Promise<{
+  foods: number;
+  foodLogs: number;
+  workoutLogs: number;
+  weightLogs: number;
+}> {
+  const parsed = JSON.parse(jsonText) as Partial<BackupPayload>;
+  if (!parsed || typeof parsed !== 'object' || parsed.schema_version !== 1) {
+    throw new Error('無效的 BitePulse 備份檔案格式');
+  }
+
+  const db = await getDatabase();
+
+  await db.withTransactionAsync(async () => {
+    if (parsed.user_profile) {
+      const p = parsed.user_profile;
+      await db.runAsync(
+        `UPDATE user_profile SET
+          height_cm = ?, birth_year = ?, sex = ?,
+          current_weight_kg = ?, target_weight_kg = ?, body_fat_pct = ?,
+          activity_level = ?, goal_type = ?, workout_calorie_ratio = ?,
+          daily_water_goal_ml = ?, language = ?, theme_mode = ?, updated_at = ?
+        WHERE id = 1`,
+        [
+          p.height_cm,
+          p.birth_year,
+          p.sex,
+          p.current_weight_kg,
+          p.target_weight_kg,
+          p.body_fat_pct ?? null,
+          p.activity_level,
+          p.goal_type,
+          p.workout_calorie_ratio,
+          p.daily_water_goal_ml ?? 2000,
+          p.language ?? 'zh-HK',
+          p.theme_mode ?? 'system',
+          new Date().toISOString(),
+        ]
+      );
+    }
+
+    for (const f of parsed.foods ?? []) {
+      await db.runAsync(
+        `INSERT OR REPLACE INTO foods (
+          id, name_tc, name_sc, name_en, search_key, brand_or_chain, category,
+          custom_group, barcode, serving_label, serving_grams,
+          calories, protein, carbs, fat, fiber, sodium, sugar,
+          is_pinned, is_one_off, use_count, source, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          f.id,
+          f.name_tc,
+          f.name_sc,
+          f.name_en,
+          f.search_key,
+          f.brand_or_chain,
+          f.category,
+          f.custom_group,
+          f.barcode,
+          f.serving_label,
+          f.serving_grams,
+          f.calories,
+          f.protein,
+          f.carbs,
+          f.fat,
+          f.fiber,
+          f.sodium,
+          f.sugar,
+          f.is_pinned,
+          f.is_one_off,
+          f.use_count,
+          f.source,
+          f.created_at,
+          f.updated_at,
+        ]
+      );
+    }
+
+    for (const fl of parsed.food_logs ?? []) {
+      await db.runAsync(
+        `INSERT OR REPLACE INTO food_logs (
+          id, log_date, meal_type, food_id, food_name_snapshot, brand_snapshot,
+          quantity, unit_mode, serving_label, serving_grams,
+          calories, protein, carbs, fat, fiber, sodium, sugar, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          fl.id,
+          fl.log_date,
+          fl.meal_type,
+          fl.food_id,
+          fl.food_name_snapshot,
+          fl.brand_snapshot,
+          fl.quantity,
+          fl.unit_mode,
+          fl.serving_label,
+          fl.serving_grams,
+          fl.calories,
+          fl.protein,
+          fl.carbs,
+          fl.fat,
+          fl.fiber,
+          fl.sodium,
+          fl.sugar,
+          fl.created_at,
+        ]
+      );
+    }
+
+    for (const wl of parsed.workout_logs ?? []) {
+      await db.runAsync(
+        `INSERT OR REPLACE INTO workout_logs (
+          id, log_date, name, mode, duration_min, calories_burned, source, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          wl.id,
+          wl.log_date,
+          wl.name,
+          wl.mode,
+          wl.duration_min,
+          wl.calories_burned,
+          wl.source,
+          wl.created_at,
+        ]
+      );
+    }
+
+    for (const wt of parsed.weight_logs ?? []) {
+      await db.runAsync(
+        `INSERT OR REPLACE INTO weight_logs (
+          id, log_date, weight_kg, body_fat_pct, note, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?)`,
+        [wt.id, wt.log_date, wt.weight_kg, wt.body_fat_pct ?? null, wt.note ?? null, wt.created_at]
+      );
+    }
+  });
+
+  return {
+    foods: parsed.foods?.length ?? 0,
+    foodLogs: parsed.food_logs?.length ?? 0,
+    workoutLogs: parsed.workout_logs?.length ?? 0,
+    weightLogs: parsed.weight_logs?.length ?? 0,
   };
 }
