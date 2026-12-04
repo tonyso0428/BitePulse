@@ -883,6 +883,43 @@ export async function deleteFoodLog(id: string): Promise<void> {
   await db.runAsync('DELETE FROM food_logs WHERE id = ?', [id]);
 }
 
+export async function updateFoodLogQuantity(
+  id: string,
+  newQuantity: number
+): Promise<void> {
+  if (!Number.isFinite(newQuantity) || newQuantity <= 0) return;
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<FoodLog>('SELECT * FROM food_logs WHERE id = ?', [id]);
+  if (!row || row.quantity <= 0) return;
+
+  const factor = newQuantity / row.quantity;
+  const round1 = (v: number) => Math.round(v * factor * 10) / 10;
+
+  await db.runAsync(
+    `UPDATE food_logs SET
+      quantity = ?,
+      calories = ?,
+      protein = ?,
+      carbs = ?,
+      fat = ?,
+      fiber = ?,
+      sodium = ?,
+      sugar = ?
+    WHERE id = ?`,
+    [
+      Math.round(newQuantity * 100) / 100,
+      Math.round(row.calories * factor),
+      round1(row.protein),
+      round1(row.carbs),
+      round1(row.fat),
+      round1(row.fiber),
+      Math.round(row.sodium * factor),
+      round1(row.sugar),
+      id,
+    ]
+  );
+}
+
 export async function getWorkoutLogsByDate(logDate: string): Promise<WorkoutLog[]> {
   const db = await getDatabase();
   return db.getAllAsync<WorkoutLog>(

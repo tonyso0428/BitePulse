@@ -18,6 +18,7 @@ import {
   getWaterTotalByDate,
   getWeightLogs,
   getWorkoutLogsByDate,
+  updateFoodLogQuantity,
   updateUserProfile,
 } from '@/src/db/database';
 import { scaleNutrition } from '@/src/services/tdee';
@@ -63,6 +64,7 @@ interface AppState {
     unitMode?: UnitMode;
   }) => Promise<void>;
   removeFoodLog: (id: string) => Promise<void>;
+  editFoodLogQuantity: (id: string, newQuantity: number) => Promise<void>;
 
   logWorkout: (params: {
     name: string;
@@ -172,6 +174,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   removeFoodLog: async (id: string) => {
     await deleteFoodLog(id);
+    await get().refreshDayData();
+  },
+
+  editFoodLogQuantity: async (id: string, newQuantity: number) => {
+    await updateFoodLogQuantity(id, newQuantity);
     await get().refreshDayData();
   },
 

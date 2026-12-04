@@ -9,6 +9,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -23,7 +24,7 @@ import { calculateDailyTargets, sumNutrition } from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
-import { MealType } from '@/src/types/models';
+import { FoodLog, MealType } from '@/src/types/models';
 import { formatDateISO, isTodayISO, shiftDateISO } from '@/src/utils/date';
 import { hapticLight, hapticMedium, hapticSelection, hapticSuccess } from '@/src/utils/haptics';
 
@@ -55,8 +56,11 @@ export default function TodayScreen() {
   const copyYesterdayMeal = useAppStore((s) => s.copyYesterdayMeal);
   const saveMealAsPreset = useAppStore((s) => s.saveMealAsPreset);
   const removeFoodLog = useAppStore((s) => s.removeFoodLog);
+  const editFoodLogQuantity = useAppStore((s) => s.editFoodLogQuantity);
 
   const [showQuickFoodModal, setShowQuickFoodModal] = useState(false);
+  const [editingLog, setEditingLog] = useState<FoodLog | null>(null);
+  const [editQtyStr, setEditQtyStr] = useState('1');
   const [macroPage, setMacroPage] = useState<0 | 1>(0);
   const [macroPagerWidth, setMacroPagerWidth] = useState(0);
   const macroScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -605,15 +609,22 @@ export default function TodayScreen() {
                   ) : (
                     mealLogs.map((entry) => (
                       <View key={entry.id} style={styles.logItemRow}>
-                        <View style={styles.logItemInfo}>
+                        <Pressable
+                          style={styles.logItemInfo}
+                          onPress={() => {
+                            hapticLight();
+                            setEditingLog(entry);
+                            setEditQtyStr(String(entry.quantity));
+                          }}
+                        >
                           <Text style={styles.logItemName}>{entry.food_name_snapshot}</Text>
                           <Text style={styles.logItemMeta}>
                             {entry.brand_snapshot ? `${entry.brand_snapshot} · ` : ''}
                             {entry.quantity}{' '}
                             {entry.unit_mode === 'serving' ? entry.serving_label : 'g'} · 鈉{' '}
-                            {Math.round(entry.sodium)}mg
+                            {Math.round(entry.sodium)}mg（點擊改份量）
                           </Text>
-                        </View>
+                        </Pressable>
                         <View style={styles.logItemRight}>
                           <Text style={styles.logItemKcal}>
                             {Math.round(entry.calories)} kcal
@@ -637,6 +648,120 @@ export default function TodayScreen() {
           );
         })}
       </ScrollView>
+
+      {/* 微調已記飲食份量彈窗 */}
+      <Modal
+        visible={editingLog !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEditingLog(null)}
+      >
+        <Pressable style={styles.quickModalBackdrop} onPress={() => setEditingLog(null)}>
+          <Pressable style={styles.quickModalCard} onPress={() => {}}>
+            {editingLog && (
+              <>
+                <View style={styles.quickModalHeader}>
+                  <Text style={styles.quickModalTitle} numberOfLines={1}>
+                    調整份量 · {editingLog.food_name_snapshot}
+                  </Text>
+                  <Pressable onPress={() => setEditingLog(null)} hitSlop={8}>
+                    <Ionicons name="close" size={20} color={colors.textSecondary} />
+                  </Pressable>
+                </View>
+
+                <Text style={styles.editQtyHint}>
+                  單位：{editingLog.unit_mode === 'serving' ? editingLog.serving_label : '克 (g)'} ·
+                  調整後約{' '}
+                  {Math.round(
+                    editingLog.calories *
+                      ((Math.max(0.1, Number(editQtyStr) || 0) || editingLog.quantity) /
+                        Math.max(0.01, editingLog.quantity))
+                  )}{' '}
+                  kcal
+                </Text>
+
+                <View style={styles.editQtyRow}>
+                  <Pressable
+                    style={styles.editQtyStepBtn}
+                    onPress={() => {
+                      hapticSelection();
+                      const step = editingLog.unit_mode === 'serving' ? 0.5 : 25;
+                      const cur = Number(editQtyStr) || editingLog.quantity;
+                      const next = Math.max(
+                        editingLog.unit_mode === 'serving' ? 0.5 : 10,
+                        Math.round((cur - step) * 10) / 10
+                      );
+                      setEditQtyStr(String(next));
+                    }}
+                  >
+                    <Ionicons name="remove" size={20} color={colors.textPrimary} />
+                  </Pressable>
+                  <TextInput
+                    style={styles.editQtyInput}
+                    keyboardType="decimal-pad"
+                    value={editQtyStr}
+                    onChangeText={setEditQtyStr}
+                  />
+                  <Pressable
+                    style={styles.editQtyStepBtn}
+                    onPress={() => {
+                      hapticSelection();
+                      const step = editingLog.unit_mode === 'serving' ? 0.5 : 25;
+                      const cur = Number(editQtyStr) || editingLog.quantity;
+                      const next = Math.round((cur + step) * 10) / 10;
+                      setEditQtyStr(String(next));
+                    }}
+                  >
+                    <Ionicons name="add" size={20} color={colors.textPrimary} />
+                  </Pressable>
+                </View>
+
+                <View style={styles.editQtyPresets}>
+                  {(editingLog.unit_mode === 'serving'
+                    ? [0.5, 1, 1.5, 2]
+                    : [50, 100, 150, 200]
+                  ).map((val) => (
+                    <Pressable
+                      key={val}
+                      style={[
+                        styles.editQtyPill,
+                        Number(editQtyStr) === val && styles.editQtyPillActive,
+                      ]}
+                      onPress={() => {
+                        hapticSelection();
+                        setEditQtyStr(String(val));
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.editQtyPillText,
+                          Number(editQtyStr) === val && styles.editQtyPillTextActive,
+                        ]}
+                      >
+                        {val}
+                        {editingLog.unit_mode === 'serving' ? ' 份' : 'g'}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+
+                <Pressable
+                  style={styles.editQtySaveBtn}
+                  onPress={async () => {
+                    const num = Number(editQtyStr);
+                    if (!Number.isFinite(num) || num <= 0) return;
+                    await editFoodLogQuantity(editingLog.id, num);
+                    hapticSuccess();
+                    setEditingLog(null);
+                  }}
+                >
+                  <Text style={styles.editQtySaveText}>儲存份量修改</Text>
+                </Pressable>
+              </>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* 快速記錄飲食面板 */}
       <Modal
@@ -1351,5 +1476,71 @@ const createStyles = (colors: ThemeColors) =>
     quickTileSub: {
       fontSize: 11,
       color: colors.textSecondary,
+    },
+    editQtyHint: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.primary,
+      marginBottom: 12,
+    },
+    editQtyRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      marginBottom: 12,
+    },
+    editQtyStepBtn: {
+      width: 44,
+      height: 44,
+      borderRadius: Radius.md,
+      backgroundColor: colors.surfaceMuted,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    editQtyInput: {
+      flex: 1,
+      height: 44,
+      borderRadius: Radius.md,
+      backgroundColor: colors.surfaceMuted,
+      textAlign: 'center',
+      fontSize: 18,
+      fontWeight: '800',
+      color: colors.textPrimary,
+      fontVariant: ['tabular-nums'],
+    },
+    editQtyPresets: {
+      flexDirection: 'row',
+      gap: 8,
+      marginBottom: 16,
+    },
+    editQtyPill: {
+      flex: 1,
+      paddingVertical: 8,
+      borderRadius: Radius.full,
+      backgroundColor: colors.surfaceMuted,
+      alignItems: 'center',
+    },
+    editQtyPillActive: {
+      backgroundColor: colors.primaryLight,
+    },
+    editQtyPillText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textSecondary,
+    },
+    editQtyPillTextActive: {
+      color: colors.primaryDark,
+    },
+    editQtySaveBtn: {
+      height: 46,
+      borderRadius: Radius.lg,
+      backgroundColor: colors.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    editQtySaveText: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.textInverse,
     },
   });

@@ -64,6 +64,31 @@ export default function StatsScreen() {
     return calculateDailyTargets(profile, 0);
   }, [profile]);
 
+  // 本地 0 延遲智能一句話身體總結（對標 Oura / MacroFactor）
+  const localInsight = useMemo(() => {
+    if (!rangeStats || !targets) return null;
+    const parts: string[] = [];
+    if (rangeStats.loggedDays > 0) {
+      const proteinPct = Math.round((rangeStats.avgProtein / Math.max(1, targets.protein)) * 100);
+      parts.push(`蛋白質達成率 ${proteinPct}%`);
+      if (rangeStats.highSodiumDays > 0) {
+        parts.push(`有 ${rangeStats.highSodiumDays} 天鈉偏高（體重微升多屬儲水）`);
+      } else {
+        parts.push('鈉攝取控制理想');
+      }
+    }
+    if (trendPoints.length >= 2) {
+      const firstAvg = trendPoints[0].moving_avg_7d;
+      const lastAvg = trendPoints[trendPoints.length - 1].moving_avg_7d;
+      const delta = Math.round((lastAvg - firstAvg) * 10) / 10;
+      if (delta < 0) parts.push(`7 日均線穩步下降 ${Math.abs(delta)} kg`);
+      else if (delta > 0) parts.push(`7 日均線上升 +${delta} kg`);
+      else parts.push('7 日均線保持平穩');
+    }
+    if (parts.length === 0) return '持續記錄飲食與體重 3 天以上，這裡會自動生成你的本週身體洞察。';
+    return `區間洞察：${parts.join('，')}。`;
+  }, [rangeStats, targets, trendPoints]);
+
   const loadRangeStats = useCallback(async () => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
       return;
@@ -172,6 +197,14 @@ export default function StatsScreen() {
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text style={styles.pageTitle}>{t('stats.title')}</Text>
+
+        {/* 本週智能一句話洞察橫幅（0 延遲本地規則引擎） */}
+        {localInsight && (
+          <View style={styles.insightBanner}>
+            <Ionicons name="sparkles" size={16} color={colors.primary} />
+            <Text style={styles.insightBannerText}>{localInsight}</Text>
+          </View>
+        )}
 
         {/* 三指标概览 */}
         <View style={styles.metricGrid}>
@@ -637,6 +670,25 @@ const createStyles = (colors: ThemeColors) =>
     },
     trendAvg: {
       fontSize: 13,
+      fontWeight: '700',
+      color: colors.primaryDark,
+    },
+    insightBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: colors.primaryLight,
+      borderWidth: 1,
+      borderColor: colors.primary,
+      borderRadius: Radius.lg,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      marginBottom: Spacing.md,
+    },
+    insightBannerText: {
+      flex: 1,
+      fontSize: 12,
+      lineHeight: 18,
       fontWeight: '700',
       color: colors.primaryDark,
     },
