@@ -2,6 +2,8 @@ export type AppLanguage = 'zh-HK' | 'zh-CN' | 'en';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
+export type AIProvider = 'qwen_intl' | 'qwen_hk' | 'qwen_cn' | 'gemini' | 'custom_openai';
+
 export type BiologicalSex = 'male' | 'female';
 
 export type ActivityLevel =
@@ -53,6 +55,10 @@ export interface UserProfile {
   language: AppLanguage;
   theme_mode: ThemeMode;
   gemini_api_key: string | null;
+  ai_provider: AIProvider;
+  ai_api_key: string | null;
+  ai_base_url: string | null;
+  ai_model: string | null;
   updated_at: string;
 }
 

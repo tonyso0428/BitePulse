@@ -16,7 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { Card } from '@/src/components/Card';
 import { WeightTrendChart } from '@/src/components/WeightTrendChart';
 import { DateRangeStats, getDateRangeStats } from '@/src/db/database';
-import { generatePeriodCoaching } from '@/src/services/gemini';
+import { generatePeriodCoachingUnified, hasConfiguredAIKey } from '@/src/services/ai';
 import { calculateDailyTargets, calculateWeightMovingAverage } from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
@@ -97,19 +97,17 @@ export default function StatsScreen() {
 
   const handleGenerateCoaching = async () => {
     if (!profile || !targets || !rangeStats) return;
-    const apiKey = profile.gemini_api_key?.trim() ?? '';
-    if (!apiKey) {
+    if (!hasConfiguredAIKey(profile)) {
       Alert.alert(
-        '尚未設定 Gemini API Key',
-        '請先前往「設定」頁貼上你的 Google AI Studio API Key，即可啟用個人化 AI 週期復盤建議。'
+        '尚未設定 AI API Key',
+        '請先前往「設定」頁選擇阿里雲百煉（通義千問）並貼上 API Key，即可啟用 AI 週期復盤建議。'
       );
       return;
     }
 
     setCoachingLoading(true);
     try {
-      const advice = await generatePeriodCoaching({
-        apiKey,
+      const advice = await generatePeriodCoachingUnified({
         profile,
         targets,
         rangeStats,
@@ -120,7 +118,7 @@ export default function StatsScreen() {
     } catch (err) {
       Alert.alert(
         '生成建議失敗',
-        err instanceof Error ? err.message : '請檢查網絡連線與 Gemini API Key 是否有效。'
+        err instanceof Error ? err.message : '請檢查網絡連線與 AI API Key 是否有效。'
       );
     } finally {
       setCoachingLoading(false);
@@ -246,14 +244,14 @@ export default function StatsScreen() {
             ) : (
               <>
                 <Ionicons name="sparkles" size={16} color={colors.textInverse} />
-                <Text style={styles.aiBtnText}>生成 Gemini AI 週期復盤與建議</Text>
+                <Text style={styles.aiBtnText}>生成 AI 週期復盤與建議</Text>
               </>
             )}
           </Pressable>
 
           {coachingText && (
             <View style={styles.coachingBox}>
-              <Text style={styles.coachingHeader}>✨ Gemini AI 個人化建議</Text>
+              <Text style={styles.coachingHeader}>✨ AI 個人化建議</Text>
               <Text style={styles.coachingBody}>{coachingText}</Text>
             </View>
           )}

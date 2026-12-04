@@ -174,7 +174,7 @@ export default function FoodLibraryScreen() {
                 >
                   <Ionicons name="sparkles" size={15} color={colors.textInverse} />
                   <Text style={styles.aiFallbackBtnText}>
-                    用 Gemini AI 估算「{query.trim()}」
+                    用 AI 估算「{query.trim()}」
                   </Text>
                 </Pressable>
               )}
