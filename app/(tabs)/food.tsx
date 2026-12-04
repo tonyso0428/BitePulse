@@ -76,6 +76,12 @@ export default function FoodLibraryScreen() {
         <View style={styles.headerRow}>
           <Text style={styles.pageTitle}>{t('food.title')}</Text>
           <View style={styles.actionRow}>
+            <Pressable
+              style={styles.aiIconBtn}
+              onPress={() => router.push('/ai-assistant')}
+            >
+              <Ionicons name="sparkles" size={16} color={colors.primaryDark} />
+            </Pressable>
             <Pressable style={styles.iconBtn} onPress={() => router.push('/scanner')}>
               <Ionicons name="barcode-outline" size={18} color={colors.textPrimary} />
             </Pressable>
@@ -153,7 +159,27 @@ export default function FoodLibraryScreen() {
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
-          ListEmptyComponent={<Text style={styles.emptyText}>{t('food.noResults')}</Text>}
+          ListEmptyComponent={
+            <View style={styles.emptyWrap}>
+              <Text style={styles.emptyText}>{t('food.noResults')}</Text>
+              {query.trim().length > 0 && (
+                <Pressable
+                  style={styles.aiFallbackBtn}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/ai-assistant',
+                      params: { mode: 'dish', query: query.trim() },
+                    })
+                  }
+                >
+                  <Ionicons name="sparkles" size={15} color={colors.textInverse} />
+                  <Text style={styles.aiFallbackBtnText}>
+                    用 Gemini AI 估算「{query.trim()}」
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+          }
           renderItem={({ item }) => {
             const isHighSodium = item.sodium >= 1000;
             const justLogged = lastLoggedId === item.id;
@@ -264,6 +290,16 @@ const createStyles = (colors: ThemeColors) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
+    aiIconBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: Radius.full,
+      backgroundColor: colors.primaryLight,
+      borderWidth: 1,
+      borderColor: colors.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     primaryBtn: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -353,11 +389,29 @@ const createStyles = (colors: ThemeColors) =>
       paddingBottom: 28,
       gap: 10,
     },
+    emptyWrap: {
+      alignItems: 'center',
+      marginTop: 32,
+      gap: 14,
+    },
     emptyText: {
       textAlign: 'center',
       color: colors.textMuted,
-      marginTop: 40,
       fontSize: 14,
+    },
+    aiFallbackBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.primary,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: Radius.full,
+    },
+    aiFallbackBtnText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.textInverse,
     },
     foodCard: {
       padding: 14,

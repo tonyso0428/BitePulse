@@ -52,6 +52,7 @@ export interface UserProfile {
   daily_water_goal_ml: number;
   language: AppLanguage;
   theme_mode: ThemeMode;
+  gemini_api_key: string | null;
   updated_at: string;
 }
 

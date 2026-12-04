@@ -1,5 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,12 +10,20 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Card } from '@/src/components/Card';
-import { calculateWeightMovingAverage } from '@/src/services/tdee';
+import { WeightTrendChart } from '@/src/components/WeightTrendChart';
+import { DateRangeStats, getDateRangeStats } from '@/src/db/database';
+import { generatePeriodCoaching } from '@/src/services/gemini';
+import { calculateDailyTargets, calculateWeightMovingAverage } from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
+import { formatDateISO, shiftDateISO } from '@/src/utils/date';
+
+type RangePreset = '7d' | '14d' | '30d' | 'custom';
 
 export default function StatsScreen() {
   const { t } = useTranslation();
@@ -26,8 +36,57 @@ export default function StatsScreen() {
 
   const [weightInput, setWeightInput] = useState('');
 
+  // 自定义日期区间状态
+  const todayISO = formatDateISO();
+  const [preset, setPreset] = useState<RangePreset>('7d');
+  const [startDate, setStartDate] = useState(shiftDateISO(todayISO, -6));
+  const [endDate, setEndDate] = useState(todayISO);
+  const [rangeStats, setRangeStats] = useState<DateRangeStats | null>(null);
+
+  // AI 周期复盘状态
+  const [coachingLoading, setCoachingLoading] = useState(false);
+  const [coachingText, setCoachingText] = useState<string | null>(null);
+
   const trendPoints = useMemo(() => calculateWeightMovingAverage(weightLogs), [weightLogs]);
   const latestTrend = trendPoints.length > 0 ? trendPoints[trendPoints.length - 1] : null;
+
+  const targets = useMemo(() => {
+    if (!profile) return null;
+    return calculateDailyTargets(profile, 0);
+  }, [profile]);
+
+  const loadRangeStats = useCallback(async () => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+      return;
+    }
+    const stats = await getDateRangeStats(startDate, endDate);
+    setRangeStats(stats);
+  }, [startDate, endDate]);
+
+  useEffect(() => {
+    loadRangeStats();
+  }, [loadRangeStats]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadRangeStats();
+    }, [loadRangeStats])
+  );
+
+  const handleSelectPreset = (next: RangePreset) => {
+    setPreset(next);
+    const now = formatDateISO();
+    if (next === '7d') {
+      setStartDate(shiftDateISO(now, -6));
+      setEndDate(now);
+    } else if (next === '14d') {
+      setStartDate(shiftDateISO(now, -13));
+      setEndDate(now);
+    } else if (next === '30d') {
+      setStartDate(shiftDateISO(now, -29));
+      setEndDate(now);
+    }
+  };
 
   const handleSaveWeight = async () => {
     const val = Number(weightInput);
@@ -36,11 +95,44 @@ export default function StatsScreen() {
     setWeightInput('');
   };
 
+  const handleGenerateCoaching = async () => {
+    if (!profile || !targets || !rangeStats) return;
+    const apiKey = profile.gemini_api_key?.trim() ?? '';
+    if (!apiKey) {
+      Alert.alert(
+        '尚未設定 Gemini API Key',
+        '請先前往「設定」頁貼上你的 Google AI Studio API Key，即可啟用個人化 AI 週期復盤建議。'
+      );
+      return;
+    }
+
+    setCoachingLoading(true);
+    try {
+      const advice = await generatePeriodCoaching({
+        apiKey,
+        profile,
+        targets,
+        rangeStats,
+        weightTrend: trendPoints,
+        language: profile.language,
+      });
+      setCoachingText(advice);
+    } catch (err) {
+      Alert.alert(
+        '生成建議失敗',
+        err instanceof Error ? err.message : '請檢查網絡連線與 Gemini API Key 是否有效。'
+      );
+    } finally {
+      setCoachingLoading(false);
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text style={styles.pageTitle}>{t('stats.title')}</Text>
 
+        {/* 三指标概览 */}
         <View style={styles.metricGrid}>
           <Card style={styles.metricCard}>
             <Text style={styles.metricLabel}>{t('stats.currentWeight')}</Text>
@@ -62,6 +154,112 @@ export default function StatsScreen() {
           </Card>
         </View>
 
+        {/* 自由日期区间统计 + AI 周期复盘 */}
+        <Card style={styles.sectionCard}>
+          <Text style={styles.cardTitle}>自由區間復盤統計</Text>
+          <View style={styles.presetRow}>
+            {[
+              { id: '7d' as RangePreset, label: '近 7 天' },
+              { id: '14d' as RangePreset, label: '近 14 天' },
+              { id: '30d' as RangePreset, label: '近 30 天' },
+              { id: 'custom' as RangePreset, label: '自訂區間' },
+            ].map((item) => {
+              const active = preset === item.id;
+              return (
+                <Pressable
+                  key={item.id}
+                  style={[styles.presetChip, active && styles.presetChipActive]}
+                  onPress={() => handleSelectPreset(item.id)}
+                >
+                  <Text style={[styles.presetText, active && styles.presetTextActive]}>
+                    {item.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {preset === 'custom' && (
+            <View style={styles.customDateRow}>
+              <TextInput
+                style={styles.dateInput}
+                value={startDate}
+                onChangeText={setStartDate}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor={colors.textMuted}
+              />
+              <Text style={styles.dateSep}>至</Text>
+              <TextInput
+                style={styles.dateInput}
+                value={endDate}
+                onChangeText={setEndDate}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor={colors.textMuted}
+              />
+            </View>
+          )}
+
+          {rangeStats && (
+            <View style={styles.statsGrid}>
+              <View style={styles.statTile}>
+                <Text style={styles.statTileLabel}>日均熱量 ({rangeStats.loggedDays}天)</Text>
+                <Text style={styles.statTileValue}>{rangeStats.avgCalories} kcal</Text>
+              </View>
+              <View style={styles.statTile}>
+                <Text style={styles.statTileLabel}>日均蛋白質</Text>
+                <Text style={[styles.statTileValue, { color: colors.protein }]}>
+                  {rangeStats.avgProtein} g
+                </Text>
+              </View>
+              <View style={styles.statTile}>
+                <Text style={styles.statTileLabel}>日均纖維 / 糖</Text>
+                <Text style={styles.statTileValue}>
+                  {rangeStats.avgFiber}g / {rangeStats.avgSugar}g
+                </Text>
+              </View>
+              <View style={styles.statTile}>
+                <Text style={styles.statTileLabel}>日均鈉 · 高鈉天數</Text>
+                <Text
+                  style={[
+                    styles.statTileValue,
+                    rangeStats.highSodiumDays > 0 && { color: colors.danger },
+                  ]}
+                >
+                  {rangeStats.avgSodium}mg · {rangeStats.highSodiumDays}天
+                </Text>
+              </View>
+              <View style={styles.statTileFull}>
+                <Text style={styles.statTileLabel}>
+                  區間運動累計：{rangeStats.workoutDays} 天 · {rangeStats.totalWorkoutCalories} kcal
+                </Text>
+              </View>
+            </View>
+          )}
+
+          <Pressable
+            style={[styles.aiBtn, coachingLoading && { opacity: 0.7 }]}
+            onPress={handleGenerateCoaching}
+            disabled={coachingLoading}
+          >
+            {coachingLoading ? (
+              <ActivityIndicator color={colors.textInverse} />
+            ) : (
+              <>
+                <Ionicons name="sparkles" size={16} color={colors.textInverse} />
+                <Text style={styles.aiBtnText}>生成 Gemini AI 週期復盤與建議</Text>
+              </>
+            )}
+          </Pressable>
+
+          {coachingText && (
+            <View style={styles.coachingBox}>
+              <Text style={styles.coachingHeader}>✨ Gemini AI 個人化建議</Text>
+              <Text style={styles.coachingBody}>{coachingText}</Text>
+            </View>
+          )}
+        </Card>
+
+        {/* 快捷录入今日体重 */}
         <Card style={styles.sectionCard}>
           <Text style={styles.cardTitle}>{t('stats.logWeight')}</Text>
           <View style={styles.inputRow}>
@@ -79,8 +277,10 @@ export default function StatsScreen() {
           </View>
         </Card>
 
+        {/* 7 日移动平均趋势图与列表 */}
         <Card style={styles.sectionCard}>
           <Text style={styles.cardTitle}>{t('stats.trendTitle')}</Text>
+          <WeightTrendChart points={trendPoints} />
           {trendPoints.length === 0 ? (
             <Text style={styles.emptyText}>{t('stats.emptyWeight')}</Text>
           ) : (
@@ -106,7 +306,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     content: {
       padding: Spacing.lg,
-      paddingBottom: 32,
+      paddingBottom: 36,
     },
     pageTitle: {
       fontSize: 22,
@@ -142,6 +342,112 @@ const createStyles = (colors: ThemeColors) =>
       fontWeight: '700',
       color: colors.textPrimary,
       marginBottom: Spacing.md,
+    },
+    presetRow: {
+      flexDirection: 'row',
+      gap: 6,
+      marginBottom: Spacing.md,
+    },
+    presetChip: {
+      flex: 1,
+      paddingVertical: 7,
+      borderRadius: Radius.md,
+      backgroundColor: colors.surfaceMuted,
+      alignItems: 'center',
+    },
+    presetChipActive: {
+      backgroundColor: colors.primaryLight,
+      borderWidth: 1,
+      borderColor: colors.primary,
+    },
+    presetText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
+    presetTextActive: {
+      color: colors.primaryDark,
+    },
+    customDateRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginBottom: Spacing.md,
+    },
+    dateInput: {
+      flex: 1,
+      height: 38,
+      borderRadius: Radius.md,
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 10,
+      fontSize: 13,
+      color: colors.textPrimary,
+    },
+    dateSep: {
+      fontSize: 13,
+      color: colors.textSecondary,
+    },
+    statsGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginBottom: Spacing.md,
+    },
+    statTile: {
+      width: '48.5%',
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: Radius.md,
+      padding: 10,
+    },
+    statTileFull: {
+      width: '100%',
+      backgroundColor: colors.accentLight,
+      borderRadius: Radius.md,
+      padding: 10,
+    },
+    statTileLabel: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
+    statTileValue: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.textPrimary,
+      marginTop: 4,
+    },
+    aiBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      backgroundColor: colors.primary,
+      borderRadius: Radius.md,
+      height: 44,
+    },
+    aiBtnText: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.textInverse,
+    },
+    coachingBox: {
+      marginTop: Spacing.md,
+      backgroundColor: colors.primaryLight,
+      borderRadius: Radius.md,
+      padding: 14,
+      gap: 6,
+    },
+    coachingHeader: {
+      fontSize: 13,
+      fontWeight: '800',
+      color: colors.primaryDark,
+    },
+    coachingBody: {
+      fontSize: 13,
+      color: colors.textPrimary,
+      lineHeight: 20,
     },
     inputRow: {
       flexDirection: 'row',

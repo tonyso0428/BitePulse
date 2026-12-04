@@ -85,6 +85,11 @@ export default function SettingsScreen() {
   const [importJson, setImportJson] = useState('');
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
 
+  // Gemini API Key 状态
+  const [geminiKey, setGeminiKey] = useState(profile?.gemini_api_key ?? '');
+  const [showKeyText, setShowKeyText] = useState(false);
+  const [keySavedNotice, setKeySavedNotice] = useState(false);
+
   useEffect(() => {
     if (!profile) return;
     setSex(profile.sex);
@@ -94,6 +99,7 @@ export default function SettingsScreen() {
     setTargetWeightStr(String(profile.target_weight_kg));
     setBodyFatStr(profile.body_fat_pct !== null ? String(profile.body_fat_pct) : '');
     setActivityLevel(profile.activity_level);
+    setGeminiKey(profile.gemini_api_key ?? '');
   }, [profile]);
 
   const targets = useMemo(() => {
@@ -135,6 +141,12 @@ export default function SettingsScreen() {
 
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 1800);
+  };
+
+  const handleSaveGeminiKey = async () => {
+    await patchProfile({ gemini_api_key: geminiKey.trim() || null });
+    setKeySavedNotice(true);
+    setTimeout(() => setKeySavedNotice(false), 1800);
   };
 
   const handleExportBackup = async () => {
@@ -340,6 +352,41 @@ export default function SettingsScreen() {
               );
             })}
           </View>
+        </Card>
+
+        {/* Google Gemini AI 引擎设定 */}
+        <Card style={styles.sectionCard}>
+          <Text style={styles.cardTitle}>Google Gemini AI 設定（Phase 2）</Text>
+          <Text style={styles.fieldLabel}>
+            Gemini API Key（僅保存在本機 SQLite，匯出備份時會自動脫敏）
+          </Text>
+          <View style={styles.keyInputRow}>
+            <TextInput
+              style={[styles.input, { flex: 1 }]}
+              value={geminiKey}
+              onChangeText={setGeminiKey}
+              placeholder="貼上 Google AI Studio API Key (AIza...)"
+              placeholderTextColor={colors.textMuted}
+              secureTextEntry={!showKeyText}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <Pressable
+              style={styles.eyeBtn}
+              onPress={() => setShowKeyText((v) => !v)}
+            >
+              <Ionicons
+                name={showKeyText ? 'eye-off-outline' : 'eye-outline'}
+                size={18}
+                color={colors.textSecondary}
+              />
+            </Pressable>
+          </View>
+          <Pressable style={styles.saveProfileBtn} onPress={handleSaveGeminiKey}>
+            <Text style={styles.saveProfileBtnText}>
+              {keySavedNotice ? '✓ 已儲存 Gemini API Key' : '儲存 Gemini API Key'}
+            </Text>
+          </Pressable>
         </Card>
 
         {/* JSON 一键备份与恢复 */}
@@ -598,6 +645,19 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 12,
       color: colors.primaryDark,
       lineHeight: 18,
+    },
+    keyInputRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    eyeBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: Radius.md,
+      backgroundColor: colors.surfaceMuted,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     langList: {
       gap: 8,

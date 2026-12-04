@@ -50,6 +50,12 @@ export default function RootLayout() {
             presentation: 'card',
           }}
         />
+        <Stack.Screen
+          name="ai-assistant"
+          options={{
+            presentation: 'card',
+          }}
+        />
       </Stack>
     </SafeAreaProvider>
   );
