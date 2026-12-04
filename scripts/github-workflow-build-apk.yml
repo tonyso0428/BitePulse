@@ -2,6 +2,18 @@ name: Build Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '可選：填寫版本號（如 v0.2.0）自動發佈 GitHub Release，App 內即可直接檢測並下載更新'
+        required: false
+        default: ''
+      release_notes:
+        description: '可選：本次更新說明'
+        required: false
+        default: '優化體驗與修復已知問題'
+
+permissions:
+  contents: write
 
 jobs:
   build-android-apk:
@@ -50,3 +62,15 @@ jobs:
           name: BitePulse-Android-APK
           path: android/app/build/outputs/apk/release/app-release.apk
           retention-days: 30
+
+      - name: Publish GitHub Release (if release_tag provided)
+        if: ${{ inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ inputs.release_tag }}"
+          cp android/app/build/outputs/apk/release/app-release.apk "BitePulse-${TAG}.apk"
+          gh release create "$TAG" "BitePulse-${TAG}.apk" \
+            --title "BitePulse $TAG" \
+            --notes "${{ inputs.release_notes }}" \
+            || gh release upload "$TAG" "BitePulse-${TAG}.apk" --clobber

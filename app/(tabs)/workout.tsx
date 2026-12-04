@@ -20,7 +20,10 @@ import {
   WorkoutCategory,
   WorkoutPreset,
 } from '@/src/db/workouts';
-import { syncHealthConnectToday } from '@/src/services/healthConnect';
+import {
+  openHealthConnectAppSettings,
+  syncHealthConnectToday,
+} from '@/src/services/healthConnect';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
@@ -66,16 +69,23 @@ export default function WorkoutScreen() {
   const handleSyncHealthConnect = async () => {
     const res = await syncHealthConnectToday();
     if (!res.supported) {
-      Alert.alert('Health Connect 同步說明', res.message);
+      Alert.alert('Health Connect 同步說明', res.message, [
+        { text: '知道了', style: 'cancel' },
+        { text: '開啟健康連線設定', onPress: () => openHealthConnectAppSettings() },
+      ]);
       return;
     }
     if (res.activeCaloriesKcal > 0) {
       await logWorkout({
-        name: `Health Connect 同步 (${res.stepsToday} 步)`,
+        name: `⌚ Health Connect (${res.stepsToday.toLocaleString()} 步)`,
         mode: 'direct_calories',
         durationMin: null,
         caloriesBurned: res.activeCaloriesKcal,
       });
+      hapticSuccess();
+      Alert.alert('手錶同步完成', `${res.message}\n\n已自動計入今日運動消耗！`);
+    } else {
+      Alert.alert('Health Connect', res.message);
     }
   };
 
