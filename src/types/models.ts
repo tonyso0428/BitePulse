@@ -45,6 +45,7 @@ export interface NutritionFacts {
 
 export interface UserProfile {
   id: number;
+  nickname: string;
   height_cm: number;
   birth_year: number;
   sex: BiologicalSex;
@@ -175,3 +176,12 @@ export interface MealPreset {
   use_count: number;
   created_at: string;
 }
+
+export interface CheckInStats {
+  currentStreak: number;
+  longestStreak: number;
+  totalDays: number;
+  totalLogs: number;
+}
+
+export type FoodTabFilter = 'all' | 'favorites' | 'custom' | 'recent';

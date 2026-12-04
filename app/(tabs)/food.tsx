@@ -23,9 +23,15 @@ import { getLocalizedFoodName } from '@/src/i18n';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
-import { FoodItem, MealType } from '@/src/types/models';
+import { FoodItem, FoodTabFilter, MealType } from '@/src/types/models';
 
 const MEAL_TABS: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
+const VIEW_TABS: Array<{ id: FoodTabFilter; label: string; icon: 'grid-outline' | 'star' | 'create-outline' | 'time-outline' }> = [
+  { id: 'all', label: '全部', icon: 'grid-outline' },
+  { id: 'favorites', label: '收藏', icon: 'star' },
+  { id: 'custom', label: '自訂', icon: 'create-outline' },
+  { id: 'recent', label: '最近', icon: 'time-outline' },
+];
 
 export default function FoodLibraryScreen() {
   const { t } = useTranslation();
@@ -42,6 +48,7 @@ export default function FoodLibraryScreen() {
   const removeMealPreset = useAppStore((s) => s.removeMealPreset);
 
   const [query, setQuery] = useState('');
+  const [activeTab, setActiveTab] = useState<FoodTabFilter>('all');
   const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
   const [brands, setBrands] = useState<string[]>([]);
   const [foods, setFoods] = useState<FoodItem[]>([]);
@@ -52,13 +59,17 @@ export default function FoodLibraryScreen() {
   const loadFoods = useCallback(async () => {
     const [brandList, foodList, count] = await Promise.all([
       getDistinctBrands(),
-      searchFoods({ query, brand: selectedBrand }),
+      searchFoods({
+        query,
+        brand: activeTab === 'all' ? selectedBrand : null,
+        filter: activeTab,
+      }),
       getTotalFoodCount(),
     ]);
     setBrands(brandList);
     setFoods(foodList);
     setTotalCount(count);
-  }, [query, selectedBrand]);
+  }, [query, selectedBrand, activeTab]);
 
   useEffect(() => {
     loadFoods();
@@ -132,6 +143,29 @@ export default function FoodLibraryScreen() {
           })}
         </View>
 
+        {/* 四大食物库视图分类：全部 / 收藏 / 自訂 / 最近 */}
+        <View style={styles.viewTabRow}>
+          {VIEW_TABS.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <Pressable
+                key={tab.id}
+                style={[styles.viewTabBtn, active && styles.viewTabBtnActive]}
+                onPress={() => setActiveTab(tab.id)}
+              >
+                <Ionicons
+                  name={tab.icon}
+                  size={13}
+                  color={active ? colors.textInverse : colors.textSecondary}
+                />
+                <Text style={[styles.viewTabText, active && styles.viewTabTextActive]}>
+                  {tab.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
         <View style={styles.searchBox}>
           <Ionicons name="search-outline" size={18} color={colors.textMuted} />
           <TextInput
@@ -149,33 +183,37 @@ export default function FoodLibraryScreen() {
           )}
         </View>
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.brandRow}
-          style={styles.brandScroll}
-        >
-          <Pressable
-            style={[styles.brandChip, selectedBrand === null && styles.brandChipActive]}
-            onPress={() => setSelectedBrand(null)}
-          >
-            <Text style={[styles.brandText, selectedBrand === null && styles.brandTextActive]}>
-              {t('food.allBrands')}
-            </Text>
-          </Pressable>
-          {brands.map((brand) => {
-            const active = selectedBrand === brand;
-            return (
+        {/* 仅在「全部」视图下展示横向餐厅/品牌筛选条，并修复 Android 高度裁切 */}
+        {activeTab === 'all' && (
+          <View style={styles.brandScrollWrap}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.brandRow}
+            >
               <Pressable
-                key={brand}
-                style={[styles.brandChip, active && styles.brandChipActive]}
-                onPress={() => setSelectedBrand(active ? null : brand)}
+                style={[styles.brandChip, selectedBrand === null && styles.brandChipActive]}
+                onPress={() => setSelectedBrand(null)}
               >
-                <Text style={[styles.brandText, active && styles.brandTextActive]}>{brand}</Text>
+                <Text style={[styles.brandText, selectedBrand === null && styles.brandTextActive]}>
+                  {t('food.allBrands')}
+                </Text>
               </Pressable>
-            );
-          })}
-        </ScrollView>
+              {brands.map((brand) => {
+                const active = selectedBrand === brand;
+                return (
+                  <Pressable
+                    key={brand}
+                    style={[styles.brandChip, active && styles.brandChipActive]}
+                    onPress={() => setSelectedBrand(active ? null : brand)}
+                  >
+                    <Text style={[styles.brandText, active && styles.brandTextActive]}>{brand}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
 
         {/* 常吃组合餐模板快捷区 */}
         {mealPresets.length > 0 && (
@@ -249,9 +287,9 @@ export default function FoodLibraryScreen() {
                     <View style={styles.foodNameRow}>
                       {item.is_pinned === 1 && (
                         <Ionicons
-                          name="pin"
+                          name="star"
                           size={14}
-                          color={colors.primary}
+                          color={colors.carbs}
                           style={{ marginRight: 4 }}
                         />
                       )}
@@ -295,12 +333,12 @@ export default function FoodLibraryScreen() {
                       <Pressable
                         style={styles.pinBtn}
                         onPress={() => handleTogglePin(item.id)}
-                        hitSlop={6}
+                        hitSlop={8}
                       >
                         <Ionicons
-                          name={item.is_pinned === 1 ? 'pin' : 'pin-outline'}
-                          size={16}
-                          color={item.is_pinned === 1 ? colors.primary : colors.textMuted}
+                          name={item.is_pinned === 1 ? 'star' : 'star-outline'}
+                          size={18}
+                          color={item.is_pinned === 1 ? colors.carbs : colors.textMuted}
                         />
                       </Pressable>
                       <Pressable
@@ -397,7 +435,34 @@ const createStyles = (colors: ThemeColors) =>
     mealChipRow: {
       flexDirection: 'row',
       gap: 6,
-      marginBottom: Spacing.md,
+      marginBottom: Spacing.sm,
+    },
+    viewTabRow: {
+      flexDirection: 'row',
+      gap: 6,
+      marginBottom: Spacing.sm,
+    },
+    viewTabBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 4,
+      paddingVertical: 7,
+      borderRadius: Radius.full,
+      backgroundColor: colors.surfaceMuted,
+    },
+    viewTabBtnActive: {
+      backgroundColor: colors.primary,
+    },
+    viewTabText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textSecondary,
+      includeFontPadding: false,
+    },
+    viewTabTextActive: {
+      color: colors.textInverse,
     },
     mealChip: {
       flex: 1,
@@ -437,30 +502,33 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 14,
       color: colors.textPrimary,
     },
-    brandScroll: {
-      maxHeight: 38,
+    brandScrollWrap: {
       marginBottom: Spacing.md,
     },
     brandRow: {
       gap: 8,
       alignItems: 'center',
+      paddingVertical: 2,
     },
     brandChip: {
-      paddingHorizontal: 12,
-      paddingVertical: 6,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
       borderRadius: Radius.full,
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: colors.borderSubtle,
+      justifyContent: 'center',
     },
     brandChipActive: {
       backgroundColor: colors.textPrimary,
       borderColor: colors.textPrimary,
     },
     brandText: {
-      fontSize: 12,
+      fontSize: 13,
+      lineHeight: 18,
       fontWeight: '600',
       color: colors.textSecondary,
+      includeFontPadding: false,
     },
     brandTextActive: {
       color: colors.textInverse,

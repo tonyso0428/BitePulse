@@ -11,6 +11,7 @@ import {
   deleteFoodLog,
   deleteMealPreset,
   deleteWorkoutLog,
+  getCheckInStats,
   getFoodLogsByDate,
   getMealPresets,
   getUserProfile,
@@ -22,6 +23,7 @@ import {
 import { scaleNutrition } from '@/src/services/tdee';
 import {
   AppLanguage,
+  CheckInStats,
   FoodItem,
   FoodLog,
   MealPreset,
@@ -46,6 +48,7 @@ interface AppState {
   weightLogs: WeightLog[];
   waterTotalMl: number;
   mealPresets: MealPreset[];
+  checkInStats: CheckInStats;
 
   bootstrap: () => Promise<void>;
   setSelectedDate: (date: string) => Promise<void>;
@@ -90,19 +93,22 @@ export const useAppStore = create<AppState>((set, get) => ({
   weightLogs: [],
   waterTotalMl: 0,
   mealPresets: [],
+  checkInStats: { currentStreak: 0, longestStreak: 0, totalDays: 0, totalLogs: 0 },
 
   bootstrap: async () => {
     const profile = await getUserProfile();
     await i18n.changeLanguage(profile.language);
 
     const today = get().selectedDate;
-    const [foodLogs, workoutLogs, weightLogs, waterTotalMl, mealPresets] = await Promise.all([
-      getFoodLogsByDate(today),
-      getWorkoutLogsByDate(today),
-      getWeightLogs(60),
-      getWaterTotalByDate(today),
-      getMealPresets(),
-    ]);
+    const [foodLogs, workoutLogs, weightLogs, waterTotalMl, mealPresets, checkInStats] =
+      await Promise.all([
+        getFoodLogsByDate(today),
+        getWorkoutLogsByDate(today),
+        getWeightLogs(60),
+        getWaterTotalByDate(today),
+        getMealPresets(),
+        getCheckInStats(),
+      ]);
 
     set({
       isReady: true,
@@ -112,6 +118,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       weightLogs,
       waterTotalMl,
       mealPresets,
+      checkInStats,
     });
   },
 
@@ -131,12 +138,13 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   refreshDayData: async (date?: string) => {
     const targetDate = date ?? get().selectedDate;
-    const [foodLogs, workoutLogs, waterTotalMl] = await Promise.all([
+    const [foodLogs, workoutLogs, waterTotalMl, checkInStats] = await Promise.all([
       getFoodLogsByDate(targetDate),
       getWorkoutLogsByDate(targetDate),
       getWaterTotalByDate(targetDate),
+      getCheckInStats(),
     ]);
-    set({ foodLogs, workoutLogs, waterTotalMl });
+    set({ foodLogs, workoutLogs, waterTotalMl, checkInStats });
   },
 
   logFoodItem: async ({ food, mealType, quantity = 1, unitMode = 'serving' }) => {
