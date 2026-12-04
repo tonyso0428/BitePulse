@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,39 +13,54 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { Card } from '@/src/components/Card';
+import {
+  estimateWorkoutCalories,
+  WORKOUT_CATEGORY_LABELS,
+  WORKOUT_PRESETS,
+  WorkoutCategory,
+  WorkoutPreset,
+} from '@/src/db/workouts';
 import { syncHealthConnectToday } from '@/src/services/healthConnect';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
 import { WorkoutMode } from '@/src/types/models';
 
-const PRESET_WORKOUTS = [
-  { label: '快走 / 散步', kcalPerMin: 4.5 },
-  { label: '慢跑', kcalPerMin: 9.0 },
-  { label: '力量訓練', kcalPerMin: 6.0 },
-  { label: '行山', kcalPerMin: 7.5 },
-  { label: '游泳', kcalPerMin: 8.5 },
-];
+const CATEGORY_ORDER: WorkoutCategory[] = ['cardio', 'strength', 'sports'];
 
 export default function WorkoutScreen() {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
+  const profile = useAppStore((s) => s.profile);
   const workoutLogs = useAppStore((s) => s.workoutLogs);
   const logWorkout = useAppStore((s) => s.logWorkout);
   const removeWorkoutLog = useAppStore((s) => s.removeWorkoutLog);
 
-  const [mode, setMode] = useState<WorkoutMode>('direct_calories');
-  const [name, setName] = useState('');
-  const [durationStr, setDurationStr] = useState('30');
+  const weightKg = profile?.current_weight_kg ?? 70;
+  const popularWorkouts = useMemo(() => WORKOUT_PRESETS.filter((w) => w.popular), []);
+
+  const [mode, setMode] = useState<WorkoutMode>('duration');
+  const [selectedPreset, setSelectedPreset] = useState<WorkoutPreset>(popularWorkouts[0]);
+  const [durationMin, setDurationMin] = useState(30);
+  const [customName, setCustomName] = useState('');
   const [caloriesStr, setCaloriesStr] = useState('');
-  const [kcalPerMin, setKcalPerMin] = useState(6.0);
+  const [showAllModal, setShowAllModal] = useState(false);
 
   const totalBurned = useMemo(
     () => workoutLogs.reduce((sum, item) => sum + item.calories_burned, 0),
     [workoutLogs]
   );
+
+  const estimatedKcal = useMemo(
+    () => estimateWorkoutCalories(selectedPreset.met, weightKg, durationMin),
+    [selectedPreset.met, weightKg, durationMin]
+  );
+
+  const handleStepMinutes = (delta: number) => {
+    setDurationMin((prev) => Math.max(5, Math.min(300, prev + delta)));
+  };
 
   const handleSyncHealthConnect = async () => {
     const res = await syncHealthConnectToday();
@@ -63,28 +79,24 @@ export default function WorkoutScreen() {
   };
 
   const handleSubmit = async () => {
-    const cleanName = name.trim() || '日常運動';
     if (mode === 'direct_calories') {
       const kcal = Number(caloriesStr);
       if (!Number.isFinite(kcal) || kcal <= 0) return;
       await logWorkout({
-        name: cleanName,
+        name: customName.trim() || '手錶 / 自訂運動',
         mode: 'direct_calories',
         durationMin: null,
         caloriesBurned: kcal,
       });
       setCaloriesStr('');
-      setName('');
+      setCustomName('');
     } else {
-      const mins = Number(durationStr);
-      if (!Number.isFinite(mins) || mins <= 0) return;
       await logWorkout({
-        name: cleanName,
+        name: `${selectedPreset.emoji} ${selectedPreset.name_tc}`,
         mode: 'duration',
-        durationMin: Math.round(mins),
-        caloriesBurned: Math.round(mins * kcalPerMin),
+        durationMin,
+        caloriesBurned: estimatedKcal,
       });
-      setName('');
     }
   };
 
@@ -93,6 +105,7 @@ export default function WorkoutScreen() {
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text style={styles.pageTitle}>{t('workout.title')}</Text>
 
+        {/* 今日运动总消耗 + 同步手表 */}
         <Card style={styles.summaryCard}>
           <View style={styles.summaryHeader}>
             <View>
@@ -106,8 +119,17 @@ export default function WorkoutScreen() {
           </View>
         </Card>
 
+        {/* 双模式录入卡片 */}
         <Card style={styles.formCard}>
           <View style={styles.segmentRow}>
+            <Pressable
+              style={[styles.segmentBtn, mode === 'duration' && styles.segmentBtnActive]}
+              onPress={() => setMode('duration')}
+            >
+              <Text style={[styles.segmentText, mode === 'duration' && styles.segmentTextActive]}>
+                熱門運動（MET 估算）
+              </Text>
+            </Pressable>
             <Pressable
               style={[styles.segmentBtn, mode === 'direct_calories' && styles.segmentBtnActive]}
               onPress={() => setMode('direct_calories')}
@@ -121,70 +143,93 @@ export default function WorkoutScreen() {
                 {t('workout.modeDirect')}
               </Text>
             </Pressable>
-            <Pressable
-              style={[styles.segmentBtn, mode === 'duration' && styles.segmentBtnActive]}
-              onPress={() => setMode('duration')}
-            >
-              <Text style={[styles.segmentText, mode === 'duration' && styles.segmentTextActive]}>
-                {t('workout.modeDuration')}
-              </Text>
-            </Pressable>
           </View>
 
-          {mode === 'duration' && (
-            <View style={styles.presetRow}>
-              {PRESET_WORKOUTS.map((preset) => (
+          {mode === 'duration' ? (
+            <>
+              {/* 8 格热门运动快捷网格 */}
+              <View style={styles.gridRow}>
+                {popularWorkouts.map((item) => {
+                  const active = selectedPreset.id === item.id;
+                  return (
+                    <Pressable
+                      key={item.id}
+                      style={[styles.sportTile, active && styles.sportTileActive]}
+                      onPress={() => setSelectedPreset(item)}
+                    >
+                      <Text style={styles.sportEmoji}>{item.emoji}</Text>
+                      <Text
+                        style={[styles.sportName, active && styles.sportNameActive]}
+                        numberOfLines={1}
+                      >
+                        {item.name_tc}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
                 <Pressable
-                  key={preset.label}
-                  style={[styles.presetChip, name === preset.label && styles.presetChipActive]}
-                  onPress={() => {
-                    setName(preset.label);
-                    setKcalPerMin(preset.kcalPerMin);
-                  }}
+                  style={styles.sportTileMore}
+                  onPress={() => setShowAllModal(true)}
                 >
-                  <Text
-                    style={[styles.presetText, name === preset.label && styles.presetTextActive]}
-                  >
-                    {preset.label}
-                  </Text>
+                  <Ionicons name="add" size={22} color={colors.primaryDark} />
+                  <Text style={styles.sportMoreText}>更多運動</Text>
                 </Pressable>
-              ))}
-            </View>
-          )}
+              </View>
 
-          <TextInput
-            style={styles.input}
-            placeholder={t('workout.namePlaceholder')}
-            placeholderTextColor={colors.textMuted}
-            value={name}
-            onChangeText={setName}
-          />
+              {/* 已选非热门运动提示 */}
+              {!selectedPreset.popular && (
+                <View style={styles.selectedCustomBanner}>
+                  <Text style={styles.selectedCustomText}>
+                    已選：{selectedPreset.emoji} {selectedPreset.name_tc}（MET {selectedPreset.met}）
+                  </Text>
+                </View>
+              )}
 
-          {mode === 'direct_calories' ? (
-            <TextInput
-              style={styles.input}
-              placeholder={t('workout.caloriesPlaceholder')}
-              placeholderTextColor={colors.textMuted}
-              keyboardType="numeric"
-              value={caloriesStr}
-              onChangeText={setCaloriesStr}
-            />
-          ) : (
-            <View style={styles.durationRow}>
-              <TextInput
-                style={[styles.input, { flex: 1, marginBottom: 0 }]}
-                placeholder={t('workout.durationPlaceholder')}
-                placeholderTextColor={colors.textMuted}
-                keyboardType="numeric"
-                value={durationStr}
-                onChangeText={setDurationStr}
-              />
-              <View style={styles.estimateBadge}>
-                <Text style={styles.estimateText}>
-                  ≈ {Math.round((Number(durationStr) || 0) * kcalPerMin)} kcal
+              {/* 时长调节器 */}
+              <Text style={styles.sectionSubLabel}>時間（分鐘）</Text>
+              <View style={styles.stepperBox}>
+                <Pressable style={styles.stepBtn} onPress={() => handleStepMinutes(-5)}>
+                  <Ionicons name="remove" size={22} color={colors.textPrimary} />
+                </Pressable>
+                <View style={styles.stepCenter}>
+                  <Text style={styles.stepValue}>{durationMin}</Text>
+                  <Text style={styles.stepUnit}>分鐘</Text>
+                </View>
+                <Pressable style={styles.stepBtn} onPress={() => handleStepMinutes(5)}>
+                  <Ionicons name="add" size={22} color={colors.textPrimary} />
+                </Pressable>
+              </View>
+
+              {/* 透明 MET 估算大卡 */}
+              <View style={styles.estimateBox}>
+                <View>
+                  <Text style={styles.estimateLabel}>估計消耗</Text>
+                  <Text style={styles.estimateValue}>{estimatedKcal} kcal</Text>
+                </View>
+                <Text style={styles.formulaNote}>
+                  MET {selectedPreset.met.toFixed(1)} × {weightKg}kg ×{' '}
+                  {(durationMin / 60).toFixed(2)}hr
                 </Text>
               </View>
-            </View>
+            </>
+          ) : (
+            <>
+              <TextInput
+                style={styles.input}
+                placeholder={t('workout.namePlaceholder')}
+                placeholderTextColor={colors.textMuted}
+                value={customName}
+                onChangeText={setCustomName}
+              />
+              <TextInput
+                style={styles.input}
+                placeholder={t('workout.caloriesPlaceholder')}
+                placeholderTextColor={colors.textMuted}
+                keyboardType="numeric"
+                value={caloriesStr}
+                onChangeText={setCaloriesStr}
+              />
+            </>
           )}
 
           <Pressable style={styles.submitBtn} onPress={handleSubmit}>
@@ -192,6 +237,7 @@ export default function WorkoutScreen() {
           </Pressable>
         </Card>
 
+        {/* 当日运动列表 */}
         {workoutLogs.length === 0 ? (
           <Text style={styles.emptyText}>{t('workout.emptyList')}</Text>
         ) : (
@@ -202,7 +248,7 @@ export default function WorkoutScreen() {
                   <Text style={styles.logName}>{item.name}</Text>
                   <Text style={styles.logMeta}>
                     {item.mode === 'duration' && item.duration_min
-                      ? `${item.duration_min} min`
+                      ? `${item.duration_min} 分鐘`
                       : t('workout.modeDirect')}
                   </Text>
                 </View>
@@ -217,6 +263,66 @@ export default function WorkoutScreen() {
           ))
         )}
       </ScrollView>
+
+      {/* 所有运动分类选择弹窗 */}
+      <Modal
+        visible={showAllModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowAllModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>所有運動（共 {WORKOUT_PRESETS.length} 項）</Text>
+              <Pressable onPress={() => setShowAllModal(false)} hitSlop={8}>
+                <Ionicons name="close" size={22} color={colors.textPrimary} />
+              </Pressable>
+            </View>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {CATEGORY_ORDER.map((cat) => {
+                const list = WORKOUT_PRESETS.filter((w) => w.category === cat);
+                return (
+                  <View key={cat} style={{ marginBottom: 14 }}>
+                    <Text style={styles.modalCatTitle}>{WORKOUT_CATEGORY_LABELS[cat]}</Text>
+                    <View style={styles.modalListBox}>
+                      {list.map((w, idx) => (
+                        <Pressable
+                          key={w.id}
+                          style={[
+                            styles.modalRow,
+                            idx < list.length - 1 && {
+                              borderBottomWidth: 1,
+                              borderBottomColor: colors.borderSubtle,
+                            },
+                          ]}
+                          onPress={() => {
+                            setSelectedPreset(w);
+                            setShowAllModal(false);
+                          }}
+                        >
+                          <View style={styles.modalRowLeft}>
+                            <Text style={styles.modalEmoji}>{w.emoji}</Text>
+                            <Text style={styles.modalRowName}>{w.name_tc}</Text>
+                          </View>
+                          <View style={styles.modalRowRight}>
+                            <Text style={styles.modalMet}>MET {w.met.toFixed(1)}</Text>
+                            <Ionicons
+                              name="chevron-forward"
+                              size={16}
+                              color={colors.textMuted}
+                            />
+                          </View>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </View>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -294,35 +400,133 @@ const createStyles = (colors: ThemeColors) =>
       backgroundColor: colors.surface,
     },
     segmentText: {
-      fontSize: 13,
+      fontSize: 12,
       fontWeight: '600',
       color: colors.textSecondary,
     },
     segmentTextActive: {
       color: colors.textPrimary,
+      fontWeight: '700',
     },
-    presetRow: {
+    gridRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
       gap: 8,
       marginBottom: Spacing.md,
     },
-    presetChip: {
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: Radius.full,
+    sportTile: {
+      width: '23%',
+      paddingVertical: 12,
+      paddingHorizontal: 4,
+      borderRadius: Radius.md,
       backgroundColor: colors.surfaceMuted,
+      alignItems: 'center',
+      gap: 4,
     },
-    presetChipActive: {
+    sportTileActive: {
+      backgroundColor: colors.primary,
+    },
+    sportTileMore: {
+      width: '23%',
+      paddingVertical: 12,
+      paddingHorizontal: 4,
+      borderRadius: Radius.md,
       backgroundColor: colors.primaryLight,
+      borderWidth: 1,
+      borderColor: colors.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 4,
     },
-    presetText: {
-      fontSize: 12,
-      color: colors.textSecondary,
-      fontWeight: '600',
+    sportEmoji: {
+      fontSize: 22,
     },
-    presetTextActive: {
+    sportName: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    sportNameActive: {
+      color: colors.textInverse,
+    },
+    sportMoreText: {
+      fontSize: 11,
+      fontWeight: '700',
       color: colors.primaryDark,
+    },
+    selectedCustomBanner: {
+      backgroundColor: colors.primaryLight,
+      borderRadius: Radius.md,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      marginBottom: Spacing.md,
+    },
+    selectedCustomText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.primaryDark,
+    },
+    sectionSubLabel: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.textSecondary,
+      marginBottom: 8,
+    },
+    stepperBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: Radius.lg,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      marginBottom: Spacing.md,
+    },
+    stepBtn: {
+      width: 42,
+      height: 42,
+      borderRadius: Radius.full,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stepCenter: {
+      alignItems: 'center',
+    },
+    stepValue: {
+      fontSize: 26,
+      fontWeight: '800',
+      color: colors.textPrimary,
+      fontVariant: ['tabular-nums'],
+    },
+    stepUnit: {
+      fontSize: 11,
+      color: colors.textSecondary,
+    },
+    estimateBox: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      justifyContent: 'space-between',
+      backgroundColor: colors.accentLight,
+      borderRadius: Radius.md,
+      padding: 14,
+      marginBottom: Spacing.md,
+    },
+    estimateLabel: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
+    estimateValue: {
+      fontSize: 24,
+      fontWeight: '800',
+      color: colors.accent,
+      marginTop: 2,
+    },
+    formulaNote: {
+      fontSize: 11,
+      color: colors.textMuted,
+      fontWeight: '600',
     },
     input: {
       backgroundColor: colors.background,
@@ -334,24 +538,6 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 14,
       color: colors.textPrimary,
       marginBottom: Spacing.md,
-    },
-    durationRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      marginBottom: Spacing.md,
-    },
-    estimateBadge: {
-      backgroundColor: colors.accentLight,
-      paddingHorizontal: 12,
-      height: 44,
-      borderRadius: Radius.md,
-      justifyContent: 'center',
-    },
-    estimateText: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: colors.accent,
     },
     submitBtn: {
       backgroundColor: colors.primary,
@@ -398,5 +584,71 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 15,
       fontWeight: '800',
       color: colors.accent,
+    },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.62)',
+      justifyContent: 'center',
+      padding: Spacing.lg,
+    },
+    modalCard: {
+      maxHeight: '80%',
+      backgroundColor: colors.surface,
+      borderRadius: Radius.xl,
+      padding: Spacing.lg,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+    },
+    modalHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: Spacing.md,
+    },
+    modalTitle: {
+      fontSize: 18,
+      fontWeight: '800',
+      color: colors.textPrimary,
+    },
+    modalCatTitle: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textMuted,
+      marginBottom: 6,
+    },
+    modalListBox: {
+      backgroundColor: colors.background,
+      borderRadius: Radius.md,
+      overflow: 'hidden',
+    },
+    modalRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+    },
+    modalRowLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    modalEmoji: {
+      fontSize: 20,
+    },
+    modalRowName: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    modalRowRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    modalMet: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      fontVariant: ['tabular-nums'],
     },
   });

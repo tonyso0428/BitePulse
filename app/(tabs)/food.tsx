@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Card } from '@/src/components/Card';
 import {
@@ -36,6 +36,7 @@ const VIEW_TABS: Array<{ id: FoodTabFilter; label: string; icon: 'grid-outline' 
 export default function FoodLibraryScreen() {
   const { t } = useTranslation();
   const router = useRouter();
+  const params = useLocalSearchParams<{ tab?: string }>();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -49,6 +50,17 @@ export default function FoodLibraryScreen() {
 
   const [query, setQuery] = useState('');
   const [activeTab, setActiveTab] = useState<FoodTabFilter>('all');
+
+  useEffect(() => {
+    if (
+      params.tab === 'favorites' ||
+      params.tab === 'custom' ||
+      params.tab === 'recent' ||
+      params.tab === 'all'
+    ) {
+      setActiveTab(params.tab);
+    }
+  }, [params.tab]);
   const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
   const [brands, setBrands] = useState<string[]>([]);
   const [foods, setFoods] = useState<FoodItem[]>([]);
@@ -283,7 +295,12 @@ export default function FoodLibraryScreen() {
             return (
               <Card style={styles.foodCard} padded={false}>
                 <View style={styles.foodCardInner}>
-                  <View style={styles.foodMain}>
+                  <Pressable
+                    style={styles.foodMain}
+                    onPress={() =>
+                      router.push({ pathname: '/food-detail', params: { id: item.id } })
+                    }
+                  >
                     <View style={styles.foodNameRow}>
                       {item.is_pinned === 1 && (
                         <Ionicons
@@ -325,7 +342,7 @@ export default function FoodLibraryScreen() {
                         Na {item.sodium}mg
                       </Text>
                     </View>
-                  </View>
+                  </Pressable>
 
                   <View style={styles.foodRight}>
                     <Text style={styles.foodKcal}>{item.calories} kcal</Text>

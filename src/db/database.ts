@@ -596,6 +596,20 @@ export async function findFoodByBarcode(barcode: string): Promise<FoodItem | nul
   return row ?? null;
 }
 
+export async function getFoodById(foodId: string): Promise<FoodItem | null> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<FoodItem>('SELECT * FROM foods WHERE id = ?', [foodId]);
+  return row ?? null;
+}
+
+export async function deleteFood(foodId: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM foods WHERE id = ?', [foodId]);
+  if (ftsAvailable) {
+    await db.runAsync('DELETE FROM foods_fts WHERE food_id = ?', [foodId]);
+  }
+}
+
 export async function toggleFoodPinned(foodId: string): Promise<void> {
   const db = await getDatabase();
   await db.runAsync(
