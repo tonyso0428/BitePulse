@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-04T12:12:27.474Z",
+  "updated_at": "2026-12-04T12:20:44.951Z",
   "packs": [
     {
       "id": "pack_monthly_new",
@@ -37,6 +37,12 @@
       "name": "香港 Tier C（快餐擴充/太興敏華/兩餸飯/點心糖水）",
       "version": 1,
       "file": "pack_05_hk_chains_c.json"
+    },
+    {
+      "id": "pack_06_packaged_hk_jp",
+      "name": "香港高頻離線條碼 + 日本 MEXT 全量食品庫",
+      "version": 4,
+      "file": "pack_06_packaged_hk_jp.json"
     }
   ]
 }
