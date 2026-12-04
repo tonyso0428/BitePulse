@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-04T11:53:35.296Z",
+  "updated_at": "2026-12-04T12:05:53.936Z",
   "packs": [
     {
       "id": "pack_monthly_new",
@@ -19,6 +19,12 @@
       "name": "全量肉蛋奶海鮮、穀物與調味標準庫",
       "version": 1,
       "file": "pack_02_basics.json"
+    },
+    {
+      "id": "pack_03_hk_chains_a",
+      "name": "香港 Tier A 官方營養表連鎖全量菜單",
+      "version": 1,
+      "file": "pack_03_hk_chains_a.json"
     }
   ]
 }
