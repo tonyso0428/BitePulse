@@ -171,7 +171,7 @@ export default function SettingsScreen() {
       ai_api_key: cleanKey,
       gemini_api_key: aiProvider === 'gemini' ? cleanKey : profile.gemini_api_key,
       ai_model: aiModel.trim() || AI_PROVIDER_PRESETS[aiProvider].defaultModel,
-      ai_base_url: aiProvider === 'custom_openai' ? aiBaseUrl.trim() || null : null,
+      ai_base_url: aiProvider === 'gemini' ? null : aiBaseUrl.trim() || null,
     });
     setKeySavedNotice(true);
     setTimeout(() => setKeySavedNotice(false), 1800);
@@ -438,7 +438,7 @@ export default function SettingsScreen() {
             style={styles.input}
             value={aiModel}
             onChangeText={setAiModel}
-            placeholder="例如：qwen-vl-max 或 qwen-vl-plus"
+            placeholder="例如：qwen3.8-flash"
             placeholderTextColor={colors.textMuted}
             autoCapitalize="none"
             autoCorrect={false}
@@ -446,7 +446,7 @@ export default function SettingsScreen() {
 
           {aiProvider.startsWith('qwen') && (
             <View style={[styles.chipRow, { marginTop: 8 }]}>
-              {['qwen-vl-max', 'qwen-vl-plus'].map((m) => (
+              {['qwen3.8-flash', 'qwen3.8-plus', 'qwen-vl-plus'].map((m) => (
                 <Pressable
                   key={m}
                   style={[styles.chip, aiModel === m && styles.chipActive]}
@@ -460,14 +460,18 @@ export default function SettingsScreen() {
             </View>
           )}
 
-          {aiProvider === 'custom_openai' && (
+          {aiProvider !== 'gemini' && (
             <>
-              <Text style={styles.fieldLabel}>自訂 Base URL</Text>
+              <Text style={styles.fieldLabel}>
+                {aiProvider === 'custom_openai'
+                  ? '自訂 Base URL'
+                  : '專屬空間 Base URL（選填，留空預設使用共享域名）'}
+              </Text>
               <TextInput
                 style={styles.input}
                 value={aiBaseUrl}
                 onChangeText={setAiBaseUrl}
-                placeholder="https://openrouter.ai/api/v1"
+                placeholder={AI_PROVIDER_PRESETS[aiProvider].baseUrl}
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
                 autoCorrect={false}

@@ -159,6 +159,11 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
     await db.execAsync(`ALTER TABLE user_profile ADD COLUMN ai_model TEXT`);
   }
 
+  // 将旧默认模型 qwen-vl-max 平滑升级为 qwen3.8-flash
+  await db.runAsync(
+    `UPDATE user_profile SET ai_model = 'qwen3.8-flash' WHERE id = 1 AND ai_model = 'qwen-vl-max'`
+  );
+
   // 初始化默认个人档案（若不存在）
   await db.runAsync(
     `INSERT OR IGNORE INTO user_profile (
@@ -166,7 +171,7 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
       body_fat_pct, activity_level, goal_type, workout_calorie_ratio,
       daily_water_goal_ml, language, theme_mode, gemini_api_key,
       ai_provider, ai_api_key, ai_base_url, ai_model, updated_at
-    ) VALUES (1, 172, 1995, 'male', 72, 66, NULL, 'light', 'cut', 0.5, 2000, 'zh-HK', 'system', NULL, 'qwen_intl', NULL, NULL, 'qwen-vl-max', ?)`,
+    ) VALUES (1, 172, 1995, 'male', 72, 66, NULL, 'light', 'cut', 0.5, 2000, 'zh-HK', 'system', NULL, 'qwen_intl', NULL, NULL, 'qwen3.8-flash', ?)`,
     [now]
   );
 
