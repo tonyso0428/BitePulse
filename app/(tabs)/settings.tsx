@@ -15,7 +15,15 @@ import { useTranslation } from 'react-i18next';
 import { Card } from '@/src/components/Card';
 import { getTotalFoodCount } from '@/src/db/database';
 import { AI_PROVIDER_PRESETS, hasConfiguredAIKey, resolveAIConfig } from '@/src/services/ai';
-import { syncHealthConnectToday } from '@/src/services/healthConnect';
+import {
+  checkAppUpdate,
+  getCurrentAppVersion,
+  openAppUpdateDownload,
+} from '@/src/services/appUpdater';
+import {
+  openHealthConnectAppSettings,
+  syncHealthConnectToday,
+} from '@/src/services/healthConnect';
 import { syncRemoteFoodPacks } from '@/src/services/packUpdater';
 import { calculateDailyTargets } from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
@@ -122,9 +130,11 @@ export default function ProfileScreen() {
   const workoutLogs = useAppStore((s) => s.workoutLogs);
   const setLanguage = useAppStore((s) => s.setLanguage);
   const setThemeMode = useAppStore((s) => s.setThemeMode);
+  const logWorkout = useAppStore((s) => s.logWorkout);
 
   const [foodCount, setFoodCount] = useState(0);
   const [syncingPacks, setSyncingPacks] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   const loadFoodCount = useCallback(async () => {
     const count = await getTotalFoodCount();
@@ -185,7 +195,62 @@ export default function ProfileScreen() {
 
   const handleHealthConnect = async () => {
     const res = await syncHealthConnectToday();
-    Alert.alert('Health Connect', res.message);
+    if (res.supported && res.activeCaloriesKcal > 0) {
+      Alert.alert('Health Connect 手錶同步', res.message, [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '計入今日運動',
+          onPress: async () => {
+            await logWorkout({
+              name: `⌚ 手錶同步 (${res.stepsToday.toLocaleString()} 步)`,
+              mode: 'direct_calories',
+              durationMin: null,
+              caloriesBurned: res.activeCaloriesKcal,
+            });
+            Alert.alert('同步成功', `已將 ${res.activeCaloriesKcal} kcal 加入今日運動消耗！`);
+          },
+        },
+      ]);
+      return;
+    }
+
+    Alert.alert('Health Connect', res.message, [
+      { text: '知道了', style: 'cancel' },
+      {
+        text: '開啟健康連線設定',
+        onPress: () => openHealthConnectAppSettings(),
+      },
+    ]);
+  };
+
+  const handleCheckAppUpdate = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const info = await checkAppUpdate();
+      if (info.hasUpdate) {
+        Alert.alert(
+          `發現新版本 v${info.latestVersion}`,
+          `${info.releaseNotes ? `${info.releaseNotes}\n\n` : ''}目前版本：v${info.currentVersion}\n點擊下方按鈕將直接下載最新 APK 覆蓋安裝（資料完整保留）。`,
+          [
+            { text: '稍後再說', style: 'cancel' },
+            {
+              text: '立即下載新版 APK',
+              onPress: () => openAppUpdateDownload(info.downloadUrl),
+            },
+          ]
+        );
+      } else {
+        Alert.alert('已是最新版本', `目前安裝的 BitePulse v${info.currentVersion} 已是最新版本！`);
+      }
+    } catch (err) {
+      Alert.alert(
+        '檢查更新失敗',
+        err instanceof Error ? err.message : '無法連接 GitHub 更新伺服器，請稍後重試。'
+      );
+    } finally {
+      setCheckingUpdate(false);
+    }
   };
 
   return (
@@ -346,14 +411,27 @@ export default function ProfileScreen() {
           />
         </Card>
 
-        {/* 分组四：關於 */}
-        <Text style={styles.groupTitle}>資訊</Text>
+        {/* 分组四：關於與更新 */}
+        <Text style={styles.groupTitle}>資訊與更新</Text>
         <Card style={styles.groupCard} padded={false}>
+          <MenuRow
+            icon="arrow-up-circle-outline"
+            iconColor={colors.primary}
+            title="檢查 App 版本更新"
+            subtitle={`目前版本 v${getCurrentAppVersion()} · 支援 App 內直接下載新版 APK`}
+            onPress={handleCheckAppUpdate}
+            rightNode={
+              checkingUpdate ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : undefined
+            }
+            colors={colors}
+          />
           <MenuRow
             icon="book-outline"
             iconColor={colors.textSecondary}
             title="數據來源與版本資訊"
-            subtitle="BitePulse v0.1.0 · Open Food Facts (ODbL) / CFS"
+            subtitle={`BitePulse v${getCurrentAppVersion()} · Open Food Facts (ODbL) / CFS`}
             onPress={() =>
               router.push({ pathname: '/profile-setting', params: { section: 'about' } })
             }
