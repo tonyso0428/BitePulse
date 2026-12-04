@@ -12,6 +12,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
+import { BrandLogo } from '@/src/components/BrandLogo';
+import { BrandPickerModal } from '@/src/components/BrandPickerModal';
 import { Card } from '@/src/components/Card';
 import {
   getDistinctBrands,
@@ -24,6 +26,7 @@ import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
 import { FoodItem, FoodTabFilter, MealType } from '@/src/types/models';
+import { hapticLight, hapticSelection, hapticSuccess } from '@/src/utils/haptics';
 
 const MEAL_TABS: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 const VIEW_TABS: Array<{ id: FoodTabFilter; label: string; icon: 'grid-outline' | 'star' | 'create-outline' | 'time-outline' }> = [
@@ -62,6 +65,7 @@ export default function FoodLibraryScreen() {
     }
   }, [params.tab]);
   const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
+  const [showBrandPicker, setShowBrandPicker] = useState(false);
   const [brands, setBrands] = useState<string[]>([]);
   const [foods, setFoods] = useState<FoodItem[]>([]);
   const [totalCount, setTotalCount] = useState<number>(0);
@@ -94,6 +98,7 @@ export default function FoodLibraryScreen() {
   );
 
   const handleQuickLog = async (food: FoodItem) => {
+    hapticSuccess();
     await logFoodItem({ food, quantity: 1, unitMode: 'serving' });
     setLastLoggedId(food.id);
     setTimeout(() => setLastLoggedId(null), 900);
@@ -101,12 +106,14 @@ export default function FoodLibraryScreen() {
   };
 
   const handleApplyPreset = async (presetId: string) => {
+    hapticSuccess();
     await applyMealPreset(presetId, selectedMealType);
     setLastAppliedPresetId(presetId);
     setTimeout(() => setLastAppliedPresetId(null), 900);
   };
 
   const handleTogglePin = async (foodId: string) => {
+    hapticSelection();
     await toggleFoodPinned(foodId);
     await loadFoods();
   };
@@ -195,35 +202,51 @@ export default function FoodLibraryScreen() {
           )}
         </View>
 
-        {/* 仅在「全部」视图下展示横向餐厅/品牌筛选条，并修复 Android 高度裁切 */}
+        {/* 僅在「全部」視圖下展示清爽的「按餐廳選擇」調出按鈕 */}
         {activeTab === 'all' && (
-          <View style={styles.brandScrollWrap}>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.brandRow}
+          <View style={styles.brandTriggerRow}>
+            <Pressable
+              style={[
+                styles.brandTriggerBtn,
+                selectedBrand !== null && styles.brandTriggerBtnActive,
+              ]}
+              onPress={() => {
+                hapticLight();
+                setShowBrandPicker(true);
+              }}
             >
-              <Pressable
-                style={[styles.brandChip, selectedBrand === null && styles.brandChipActive]}
-                onPress={() => setSelectedBrand(null)}
+              {selectedBrand ? (
+                <BrandLogo brand={selectedBrand} size={22} />
+              ) : (
+                <Ionicons name="storefront-outline" size={16} color={colors.primary} />
+              )}
+              <Text
+                style={[
+                  styles.brandTriggerText,
+                  selectedBrand !== null && styles.brandTriggerTextActive,
+                ]}
+                numberOfLines={1}
               >
-                <Text style={[styles.brandText, selectedBrand === null && styles.brandTextActive]}>
-                  {t('food.allBrands')}
-                </Text>
+                {selectedBrand ? selectedBrand : `按餐廳 / 品牌選擇 (${brands.length})`}
+              </Text>
+              <Ionicons
+                name="chevron-down"
+                size={15}
+                color={selectedBrand ? colors.primaryDark : colors.textSecondary}
+              />
+            </Pressable>
+            {selectedBrand && (
+              <Pressable
+                style={styles.clearBrandBtn}
+                onPress={() => {
+                  hapticSelection();
+                  setSelectedBrand(null);
+                }}
+              >
+                <Ionicons name="close" size={15} color={colors.textSecondary} />
+                <Text style={styles.clearBrandText}>清除</Text>
               </Pressable>
-              {brands.map((brand) => {
-                const active = selectedBrand === brand;
-                return (
-                  <Pressable
-                    key={brand}
-                    style={[styles.brandChip, active && styles.brandChipActive]}
-                    onPress={() => setSelectedBrand(active ? null : brand)}
-                  >
-                    <Text style={[styles.brandText, active && styles.brandTextActive]}>{brand}</Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
+            )}
           </View>
         )}
 
@@ -290,88 +313,49 @@ export default function FoodLibraryScreen() {
             </View>
           }
           renderItem={({ item }) => {
-            const isHighSodium = item.sodium >= 1000;
             const justLogged = lastLoggedId === item.id;
             return (
               <Card style={styles.foodCard} padded={false}>
                 <View style={styles.foodCardInner}>
                   <Pressable
                     style={styles.foodMain}
-                    onPress={() =>
-                      router.push({ pathname: '/food-detail', params: { id: item.id } })
-                    }
+                    onPress={() => {
+                      hapticLight();
+                      router.push({ pathname: '/food-detail', params: { id: item.id } });
+                    }}
                   >
-                    <View style={styles.foodNameRow}>
-                      {item.is_pinned === 1 && (
-                        <Ionicons
-                          name="star"
-                          size={14}
-                          color={colors.carbs}
-                          style={{ marginRight: 4 }}
-                        />
-                      )}
-                      <Text style={styles.foodName} numberOfLines={1}>
-                        {getLocalizedFoodName(item, lang)}
-                      </Text>
-                    </View>
-                    <Text style={styles.foodSub}>
-                      {item.brand_or_chain ? `${item.brand_or_chain} · ` : ''}
-                      {item.serving_label} ({item.serving_grams}g)
+                    <Text style={styles.foodName} numberOfLines={1}>
+                      {getLocalizedFoodName(item, lang)}
                     </Text>
-                    <View style={styles.macroPillRow}>
-                      <Text
-                        style={[
-                          styles.tierBadge,
-                          item.confidence_tier === 'L1'
-                            ? styles.tierL1
-                            : item.confidence_tier === 'L2'
-                            ? styles.tierL2
-                            : styles.tierL3,
-                        ]}
-                      >
-                        {item.confidence_tier === 'L1'
-                          ? 'L1 官方'
-                          : item.confidence_tier === 'L2'
-                          ? 'L2 標準'
-                          : 'L3 估算'}
-                      </Text>
-                      <Text style={styles.macroTag}>P {item.protein}g</Text>
-                      <Text style={styles.macroTag}>C {item.carbs}g</Text>
-                      <Text style={styles.macroTag}>F {item.fat}g</Text>
-                      <Text style={[styles.macroTag, isHighSodium && styles.highSodiumTag]}>
-                        Na {item.sodium}mg
-                      </Text>
-                    </View>
+                    <Text style={styles.foodSub} numberOfLines={1}>
+                      {item.brand_or_chain ? `${item.brand_or_chain} · ` : ''}
+                      {item.serving_label}
+                    </Text>
                   </Pressable>
 
-                  <View style={styles.foodRight}>
-                    <Text style={styles.foodKcal}>{item.calories} kcal</Text>
-                    <View style={styles.foodBtnRow}>
-                      <Pressable
-                        style={styles.pinBtn}
-                        onPress={() => handleTogglePin(item.id)}
-                        hitSlop={8}
-                      >
-                        <Ionicons
-                          name={item.is_pinned === 1 ? 'star' : 'star-outline'}
-                          size={18}
-                          color={item.is_pinned === 1 ? colors.carbs : colors.textMuted}
-                        />
-                      </Pressable>
-                      <Pressable
-                        style={[styles.quickAddBtn, justLogged && styles.quickAddBtnDone]}
-                        onPress={() => handleQuickLog(item)}
-                      >
-                        <Text
-                          style={[
-                            styles.quickAddText,
-                            justLogged && { color: colors.textInverse },
-                          ]}
-                        >
-                          {justLogged ? '✓' : t('food.quickAdd')}
-                        </Text>
-                      </Pressable>
-                    </View>
+                  <View style={styles.foodRightRow}>
+                    <Text style={styles.foodKcal}>{Math.round(item.calories)} kcal</Text>
+                    <Pressable
+                      style={styles.pinBtn}
+                      onPress={() => handleTogglePin(item.id)}
+                      hitSlop={8}
+                    >
+                      <Ionicons
+                        name={item.is_pinned === 1 ? 'star' : 'star-outline'}
+                        size={17}
+                        color={item.is_pinned === 1 ? colors.carbs : colors.textMuted}
+                      />
+                    </Pressable>
+                    <Pressable
+                      style={[styles.quickAddBtn, justLogged && styles.quickAddBtnDone]}
+                      onPress={() => handleQuickLog(item)}
+                    >
+                      <Ionicons
+                        name={justLogged ? 'checkmark' : 'add'}
+                        size={16}
+                        color={justLogged ? colors.textInverse : colors.primaryDark}
+                      />
+                    </Pressable>
                   </View>
                 </View>
               </Card>
@@ -379,6 +363,14 @@ export default function FoodLibraryScreen() {
           }}
         />
       </View>
+
+      <BrandPickerModal
+        visible={showBrandPicker}
+        brands={brands}
+        selectedBrand={selectedBrand}
+        onSelect={setSelectedBrand}
+        onClose={() => setShowBrandPicker(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -519,36 +511,51 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 14,
       color: colors.textPrimary,
     },
-    brandScrollWrap: {
+    brandTriggerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
       marginBottom: Spacing.md,
     },
-    brandRow: {
-      gap: 8,
+    brandTriggerBtn: {
+      flex: 1,
+      flexDirection: 'row',
       alignItems: 'center',
-      paddingVertical: 2,
-    },
-    brandChip: {
-      paddingHorizontal: 14,
-      paddingVertical: 8,
-      borderRadius: Radius.full,
+      gap: 8,
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: colors.borderSubtle,
-      justifyContent: 'center',
+      borderRadius: Radius.md,
+      paddingHorizontal: 12,
+      height: 40,
     },
-    brandChipActive: {
-      backgroundColor: colors.textPrimary,
-      borderColor: colors.textPrimary,
+    brandTriggerBtnActive: {
+      backgroundColor: colors.primaryLight,
+      borderColor: colors.primary,
     },
-    brandText: {
+    brandTriggerText: {
+      flex: 1,
       fontSize: 13,
-      lineHeight: 18,
-      fontWeight: '600',
-      color: colors.textSecondary,
+      fontWeight: '700',
+      color: colors.textPrimary,
       includeFontPadding: false,
     },
-    brandTextActive: {
-      color: colors.textInverse,
+    brandTriggerTextActive: {
+      color: colors.primaryDark,
+    },
+    clearBrandBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      height: 40,
+      paddingHorizontal: 12,
+      borderRadius: Radius.md,
+      backgroundColor: colors.surfaceMuted,
+    },
+    clearBrandText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textSecondary,
     },
     presetSection: {
       marginBottom: Spacing.md,
@@ -615,7 +622,8 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textInverse,
     },
     foodCard: {
-      padding: 14,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
     },
     foodCardInner: {
       flexDirection: 'row',
@@ -626,88 +634,41 @@ const createStyles = (colors: ThemeColors) =>
     foodMain: {
       flex: 1,
     },
-    foodNameRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-    },
     foodName: {
       fontSize: 15,
       fontWeight: '700',
       color: colors.textPrimary,
-      flex: 1,
+      includeFontPadding: false,
     },
     foodSub: {
       fontSize: 12,
       color: colors.textSecondary,
       marginTop: 3,
+      includeFontPadding: false,
     },
-    macroPillRow: {
+    foodRightRow: {
       flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 6,
-      marginTop: 6,
-    },
-    macroTag: {
-      fontSize: 11,
-      color: colors.textSecondary,
-      backgroundColor: colors.surfaceMuted,
-      paddingHorizontal: 6,
-      paddingVertical: 2,
-      borderRadius: 6,
-    },
-    tierBadge: {
-      fontSize: 10,
-      fontWeight: '700',
-      paddingHorizontal: 6,
-      paddingVertical: 2,
-      borderRadius: 6,
-    },
-    tierL1: {
-      backgroundColor: colors.primaryLight,
-      color: colors.primaryDark,
-    },
-    tierL2: {
-      backgroundColor: colors.proteinBg,
-      color: colors.protein,
-    },
-    tierL3: {
-      backgroundColor: colors.accentLight,
-      color: colors.accent,
-    },
-    highSodiumTag: {
-      backgroundColor: colors.dangerBg,
-      color: colors.danger,
-      fontWeight: '700',
-    },
-    foodRight: {
-      alignItems: 'flex-end',
+      alignItems: 'center',
       gap: 8,
     },
     foodKcal: {
-      fontSize: 15,
+      fontSize: 13,
       fontWeight: '800',
       color: colors.textPrimary,
-    },
-    foodBtnRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
+      fontVariant: ['tabular-nums'],
     },
     pinBtn: {
       padding: 4,
     },
     quickAddBtn: {
-      backgroundColor: colors.primaryLight,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
+      width: 30,
+      height: 30,
       borderRadius: Radius.full,
+      backgroundColor: colors.primaryLight,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     quickAddBtnDone: {
       backgroundColor: colors.primary,
-    },
-    quickAddText: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: colors.primaryDark,
     },
   });

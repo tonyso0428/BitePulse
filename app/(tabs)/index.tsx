@@ -1,5 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Alert,
+  LayoutChangeEvent,
+  Modal,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -33,7 +44,6 @@ export default function TodayScreen() {
 
   const selectedDate = useAppStore((s) => s.selectedDate);
   const setSelectedDate = useAppStore((s) => s.setSelectedDate);
-  const shiftSelectedDate = useAppStore((s) => s.shiftSelectedDate);
   const setSelectedMealType = useAppStore((s) => s.setSelectedMealType);
   const profile = useAppStore((s) => s.profile);
   const foodLogs = useAppStore((s) => s.foodLogs);
@@ -47,7 +57,9 @@ export default function TodayScreen() {
   const removeFoodLog = useAppStore((s) => s.removeFoodLog);
 
   const [showQuickFoodModal, setShowQuickFoodModal] = useState(false);
-  const [macroTab, setMacroTab] = useState<'macros' | 'limits'>('macros');
+  const [macroPage, setMacroPage] = useState<0 | 1>(0);
+  const [macroPagerWidth, setMacroPagerWidth] = useState(0);
+  const macroScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [collapsedMeals, setCollapsedMeals] = useState<Record<MealType, boolean>>({
     breakfast: false,
     lunch: false,
@@ -56,12 +68,12 @@ export default function TodayScreen() {
   });
   const [checkedInDates, setCheckedInDates] = useState<Set<string>>(new Set());
 
-  // 查詢當前日期前後兩週內的打卡日期，用於 7 日微日曆綠點
+  // 查詢近 60 天打卡日期，讓 8 週滑動日曆都精準顯示打卡綠點
   useEffect(() => {
     let active = true;
-    const start = shiftDateISO(selectedDate, -14);
-    const end = shiftDateISO(selectedDate, 7);
-    getCheckedInDatesInRange(start, end)
+    const todayIso = formatDateISO();
+    const start = shiftDateISO(todayIso, -60);
+    getCheckedInDatesInRange(start, todayIso)
       .then((dates) => {
         if (active) setCheckedInDates(new Set(dates));
       })
@@ -126,72 +138,89 @@ export default function TodayScreen() {
     setCollapsedMeals((prev) => ({ ...prev, [meal]: !prev[meal] }));
   };
 
-  const macroCards =
-    macroTab === 'macros'
-      ? [
-          {
-            key: 'protein',
-            label: t('today.protein'),
-            current: consumed.protein,
-            target: targets.protein,
-            unit: 'g',
-            color: colors.protein,
-            bg: colors.proteinBg,
-            isUpperLimit: false,
-          },
-          {
-            key: 'carbs',
-            label: t('today.carbs'),
-            current: consumed.carbs,
-            target: targets.carbs,
-            unit: 'g',
-            color: colors.carbs,
-            bg: colors.carbsBg,
-            isUpperLimit: false,
-          },
-          {
-            key: 'fat',
-            label: t('today.fat'),
-            current: consumed.fat,
-            target: targets.fat,
-            unit: 'g',
-            color: colors.fat,
-            bg: colors.fatBg,
-            isUpperLimit: false,
-          },
-        ]
-      : [
-          {
-            key: 'fiber',
-            label: t('today.fiber'),
-            current: consumed.fiber,
-            target: targets.fiber,
-            unit: 'g',
-            color: colors.fiber,
-            bg: colors.fiberBg,
-            isUpperLimit: false,
-          },
-          {
-            key: 'sodium',
-            label: t('today.sodium'),
-            current: consumed.sodium,
-            target: targets.sodium,
-            unit: 'mg',
-            color: colors.sodium,
-            bg: colors.sodiumBg,
-            isUpperLimit: true,
-          },
-          {
-            key: 'sugar',
-            label: t('today.sugar'),
-            current: consumed.sugar,
-            target: targets.sugar,
-            unit: 'g',
-            color: colors.sugar,
-            bg: colors.sugarBg,
-            isUpperLimit: true,
-          },
-        ];
+  const goToMacroPage = (page: 0 | 1) => {
+    hapticSelection();
+    setMacroPage(page);
+    if (macroPagerWidth > 0 && macroScrollRef.current) {
+      macroScrollRef.current.scrollTo({ x: page * macroPagerWidth, animated: true });
+    }
+  };
+
+  const handleMacroPagerLayout = (e: LayoutChangeEvent) => {
+    const w = Math.floor(e.nativeEvent.layout.width);
+    if (w > 0 && w !== macroPagerWidth) {
+      setMacroPagerWidth(w);
+    }
+  };
+
+  const handleMacroMomentumEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (macroPagerWidth <= 0) return;
+    const nextPage = Math.round(e.nativeEvent.contentOffset.x / macroPagerWidth) === 1 ? 1 : 0;
+    if (nextPage !== macroPage) {
+      hapticSelection();
+      setMacroPage(nextPage);
+    }
+  };
+
+  const primaryMacroItems = [
+    {
+      key: 'protein',
+      label: t('today.protein'),
+      current: consumed.protein,
+      target: targets.protein,
+      unit: 'g',
+      color: colors.protein,
+      isUpperLimit: false,
+    },
+    {
+      key: 'carbs',
+      label: t('today.carbs'),
+      current: consumed.carbs,
+      target: targets.carbs,
+      unit: 'g',
+      color: colors.carbs,
+      isUpperLimit: false,
+    },
+    {
+      key: 'fat',
+      label: t('today.fat'),
+      current: consumed.fat,
+      target: targets.fat,
+      unit: 'g',
+      color: colors.fat,
+      isUpperLimit: false,
+    },
+  ];
+
+  const limitMacroItems = [
+    {
+      key: 'fiber',
+      label: t('today.fiber'),
+      current: consumed.fiber,
+      target: targets.fiber,
+      unit: 'g',
+      color: colors.fiber,
+      isUpperLimit: false,
+    },
+    {
+      key: 'sodium',
+      label: t('today.sodium'),
+      current: consumed.sodium,
+      target: targets.sodium,
+      unit: 'mg',
+      color: colors.sodium,
+      isUpperLimit: true,
+    },
+    {
+      key: 'sugar',
+      label: t('today.sugar'),
+      current: consumed.sugar,
+      target: targets.sugar,
+      unit: 'g',
+      color: colors.sugar,
+      isUpperLimit: true,
+    },
+  ];
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -227,12 +256,11 @@ export default function TodayScreen() {
           </View>
         </View>
 
-        {/* 7 日微日曆打卡條 */}
+        {/* 可左右滑動的 7 日微日曆打卡條 */}
         <WeekStrip
           selectedDate={selectedDate}
           checkedInDates={checkedInDates}
           onSelectDate={(iso) => setSelectedDate(iso)}
-          onShiftWeek={(delta) => shiftSelectedDate(delta)}
         />
 
         {/* Hero Bento 營養大卡：左環形熱量 + 右摘要 + 下方 4+3 翻頁三格 */}
@@ -278,49 +306,15 @@ export default function TodayScreen() {
 
           <View style={styles.heroDivider} />
 
-          {/* 4+3 營養素切換頭部 */}
+          {/* 4+3 營養素：可左右滑動切換 + 頂部狀態標籤 */}
           <View style={styles.macroHeaderRow}>
-            <View style={styles.macroSegWrap}>
-              <Pressable
-                style={[styles.macroSegBtn, macroTab === 'macros' && styles.macroSegBtnActive]}
-                onPress={() => {
-                  hapticSelection();
-                  setMacroTab('macros');
-                }}
-              >
-                <Text
-                  style={[
-                    styles.macroSegText,
-                    macroTab === 'macros' && styles.macroSegTextActive,
-                  ]}
-                >
-                  三大營養素
-                </Text>
-              </Pressable>
-              <Pressable
-                style={[styles.macroSegBtn, macroTab === 'limits' && styles.macroSegBtnActive]}
-                onPress={() => {
-                  hapticSelection();
-                  setMacroTab('limits');
-                }}
-              >
-                <Text
-                  style={[
-                    styles.macroSegText,
-                    macroTab === 'limits' && styles.macroSegTextActive,
-                  ]}
-                >
-                  纖維・鈉・糖
-                </Text>
-              </Pressable>
-            </View>
+            <Text style={styles.macroSectionTitle}>
+              {macroPage === 0 ? '三大營養素（左右滑動查看纖維・鈉・糖）' : '纖維・鈉・糖（右滑返回三大營養素）'}
+            </Text>
             {isHighSodium && (
               <Pressable
                 style={styles.sodiumAlertPill}
-                onPress={() => {
-                  hapticSelection();
-                  setMacroTab('limits');
-                }}
+                onPress={() => goToMacroPage(1)}
               >
                 <Ionicons name="alert-circle" size={12} color={colors.warning} />
                 <Text style={styles.sodiumAlertText}>鈉偏高</Text>
@@ -328,43 +322,74 @@ export default function TodayScreen() {
             )}
           </View>
 
-          {/* 三格緊湊營養條 */}
-          <View style={styles.macroGrid}>
-            {macroCards.map((item) => {
-              const ratio = item.target > 0 ? Math.min(1, item.current / item.target) : 0;
-              const isOver = item.isUpperLimit && item.current > item.target;
-              const barColor = isOver ? colors.warning : item.color;
-              const displayCurrent =
-                item.unit === 'mg'
-                  ? Math.round(item.current)
-                  : Math.round(item.current * 10) / 10;
+          <View onLayout={handleMacroPagerLayout}>
+            {macroPagerWidth > 0 && (
+              <ScrollView
+                ref={macroScrollRef}
+                horizontal
+                pagingEnabled
+                showsHorizontalScrollIndicator={false}
+                decelerationRate="fast"
+                onMomentumScrollEnd={handleMacroMomentumEnd}
+              >
+                {[primaryMacroItems, limitMacroItems].map((group, gIdx) => (
+                  <View key={gIdx} style={[styles.macroGrid, { width: macroPagerWidth }]}>
+                    {group.map((item) => {
+                      const ratio = item.target > 0 ? Math.min(1, item.current / item.target) : 0;
+                      const isOver = item.isUpperLimit && item.current > item.target;
+                      const barColor = isOver ? colors.warning : item.color;
+                      const displayCurrent =
+                        item.unit === 'mg'
+                          ? Math.round(item.current)
+                          : Math.round(item.current * 10) / 10;
 
-              return (
-                <View key={item.key} style={styles.macroTile}>
-                  <View style={styles.macroTileTop}>
-                    <View style={[styles.macroDot, { backgroundColor: barColor }]} />
-                    <Text style={styles.macroTileLabel} numberOfLines={1}>
-                      {item.label}
-                    </Text>
+                      return (
+                        <View key={item.key} style={styles.macroTile}>
+                          <View style={styles.macroTileTop}>
+                            <View style={[styles.macroDot, { backgroundColor: barColor }]} />
+                            <Text style={styles.macroTileLabel} numberOfLines={1}>
+                              {item.label}
+                            </Text>
+                          </View>
+                          <Text style={styles.macroTileValue} numberOfLines={1}>
+                            {displayCurrent}
+                            <Text style={styles.macroTileTarget}>
+                              /{Math.round(item.target)}
+                              {item.unit}
+                            </Text>
+                          </Text>
+                          <View style={styles.macroTrack}>
+                            <View
+                              style={[
+                                styles.macroFill,
+                                {
+                                  width: `${Math.round(ratio * 100)}%`,
+                                  backgroundColor: barColor,
+                                },
+                              ]}
+                            />
+                          </View>
+                        </View>
+                      );
+                    })}
                   </View>
-                  <Text style={styles.macroTileValue} numberOfLines={1}>
-                    {displayCurrent}
-                    <Text style={styles.macroTileTarget}>
-                      /{Math.round(item.target)}
-                      {item.unit}
-                    </Text>
-                  </Text>
-                  <View style={styles.macroTrack}>
-                    <View
-                      style={[
-                        styles.macroFill,
-                        { width: `${Math.round(ratio * 100)}%`, backgroundColor: barColor },
-                      ]}
-                    />
-                  </View>
-                </View>
-              );
-            })}
+                ))}
+              </ScrollView>
+            )}
+          </View>
+
+          {/* 滑動分頁小圓點 */}
+          <View style={styles.pagerDotsRow}>
+            <Pressable
+              onPress={() => goToMacroPage(0)}
+              hitSlop={8}
+              style={[styles.pagerDot, macroPage === 0 && styles.pagerDotActive]}
+            />
+            <Pressable
+              onPress={() => goToMacroPage(1)}
+              hitSlop={8}
+              style={[styles.pagerDot, macroPage === 1 && styles.pagerDotActive]}
+            />
           </View>
         </Card>
 
@@ -840,31 +865,29 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginBottom: 10,
+      marginBottom: 8,
     },
-    macroSegWrap: {
-      flexDirection: 'row',
-      backgroundColor: colors.surfaceMuted,
-      borderRadius: Radius.full,
-      padding: 3,
-    },
-    macroSegBtn: {
-      paddingHorizontal: 11,
-      paddingVertical: 5,
-      borderRadius: Radius.full,
-    },
-    macroSegBtnActive: {
-      backgroundColor: colors.surface,
-    },
-    macroSegText: {
+    macroSectionTitle: {
       fontSize: 12,
-      fontWeight: '600',
+      fontWeight: '700',
       color: colors.textSecondary,
-      includeFontPadding: false,
     },
-    macroSegTextActive: {
-      color: colors.primary,
-      fontWeight: '800',
+    pagerDotsRow: {
+      flexDirection: 'row',
+      justifyContent: 'center',
+      alignItems: 'center',
+      gap: 6,
+      marginTop: 10,
+    },
+    pagerDot: {
+      width: 6,
+      height: 6,
+      borderRadius: Radius.full,
+      backgroundColor: colors.surfaceMuted,
+    },
+    pagerDotActive: {
+      width: 18,
+      backgroundColor: colors.primary,
     },
     sodiumAlertPill: {
       flexDirection: 'row',
