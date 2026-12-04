@@ -9,6 +9,7 @@ interface CalorieRingProps {
   remainingLabel: string;
   exceededLabel: string;
   size?: number;
+  strokeWidth?: number;
 }
 
 export function CalorieRing({
@@ -16,10 +17,10 @@ export function CalorieRing({
   target,
   remainingLabel,
   exceededLabel,
-  size = 156,
+  size = 138,
+  strokeWidth = 11,
 }: CalorieRingProps) {
   const { colors } = useTheme();
-  const strokeWidth = 12;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const ratio = target > 0 ? Math.min(1, consumed / target) : 0;
@@ -27,7 +28,8 @@ export function CalorieRing({
 
   const diff = target - consumed;
   const isExceeded = diff < 0;
-  const ringColor = isExceeded ? colors.danger : colors.primary;
+  // 無羞恥感超標設計：改用溫和琥珀色而非刺眼警報紅
+  const ringColor = isExceeded ? colors.warning : colors.primary;
 
   return (
     <View style={[styles.wrapper, { width: size, height: size }]}>
@@ -60,7 +62,7 @@ export function CalorieRing({
         <Text
           style={[
             styles.value,
-            { color: isExceeded ? colors.danger : colors.textPrimary },
+            { color: isExceeded ? colors.warning : colors.textPrimary },
           ]}
         >
           {Math.abs(Math.round(diff))}
@@ -81,15 +83,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   caption: {
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: 11,
+    fontWeight: '600',
+    includeFontPadding: false,
   },
   value: {
     fontSize: 28,
-    fontWeight: '700',
-    marginTop: 2,
+    fontWeight: '800',
+    marginTop: 1,
+    fontVariant: ['tabular-nums'],
+    letterSpacing: -0.5,
+    includeFontPadding: false,
   },
   unit: {
-    fontSize: 12,
+    fontSize: 11,
+    fontWeight: '600',
+    includeFontPadding: false,
   },
 });

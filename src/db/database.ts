@@ -1461,3 +1461,15 @@ export async function getExportDataset(
   ]);
   return { foodLogs, workoutLogs, weightLogs, waterLogs };
 }
+
+export async function getCheckedInDatesInRange(
+  startDate: string,
+  endDate: string
+): Promise<string[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ log_date: string }>(
+    'SELECT DISTINCT log_date FROM food_logs WHERE log_date >= ? AND log_date <= ?',
+    [startDate, endDate]
+  );
+  return rows.map((r) => r.log_date);
+}
