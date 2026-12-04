@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bitepulse-ai-proxy",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-04",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "vars": {
+    "UPSTREAM_BASE_URL": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    "DEFAULT_MODEL": "qwen3.8-flash",
+    "DAILY_LIMIT": "15"
+  }
+  // 如需跨節點精準持久化每日限額，建立 KV 後取消下方註解並填入 id：
+  // "kv_namespaces": [
+  //   { "binding": "QUOTA_KV", "id": "YOUR_KV_NAMESPACE_ID" }
+  // ]
+}

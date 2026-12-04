@@ -102,6 +102,7 @@ export default function ProfileSettingDetailScreen() {
     profile?.ai_model ?? AI_PROVIDER_PRESETS[profile?.ai_provider ?? 'qwen_intl'].defaultModel
   );
   const [aiBaseUrl, setAiBaseUrl] = useState(profile?.ai_base_url ?? '');
+  const [inviteBundleText, setInviteBundleText] = useState('');
   const [showKeyText, setShowKeyText] = useState(false);
 
   // Backup states
@@ -513,10 +514,17 @@ export default function ProfileSettingDetailScreen() {
         {/* 3. AI 營養引擎設定 */}
         {section === 'ai' && (
           <Card style={styles.card}>
-            <Text style={styles.fieldLabel}>選擇 AI 供應商（香港直連推薦阿里雲百煉）</Text>
+            <Text style={styles.fieldLabel}>選擇 AI 供應商（親友推薦邀請碼模式，自用推薦阿里雲百煉）</Text>
             <View style={styles.chipRow}>
               {(
-                ['qwen_intl', 'qwen_hk', 'qwen_cn', 'custom_openai', 'gemini'] as AIProvider[]
+                [
+                  'invite_proxy',
+                  'qwen_intl',
+                  'qwen_hk',
+                  'qwen_cn',
+                  'custom_openai',
+                  'gemini',
+                ] as AIProvider[]
               ).map((p) => {
                 const active = aiProvider === p;
                 return (
@@ -534,8 +542,48 @@ export default function ProfileSettingDetailScreen() {
             </View>
             <Text style={styles.hintText}>{AI_PROVIDER_PRESETS[aiProvider].hint}</Text>
 
+            {aiProvider === 'invite_proxy' && (
+              <View style={{ marginBottom: 8 }}>
+                <Text style={styles.fieldLabel}>一鍵貼上親友邀請字串（選填，免手動填網址）</Text>
+                <View style={styles.inlineRow}>
+                  <TextInput
+                    style={[styles.input, { flex: 1 }]}
+                    value={inviteBundleText}
+                    onChangeText={setInviteBundleText}
+                    placeholder="BITEPULSE-INVITE|https://...|ALEX88"
+                    placeholderTextColor={colors.textMuted}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                  />
+                  <Pressable
+                    style={styles.secondaryBtn}
+                    onPress={() => {
+                      const raw = inviteBundleText.trim();
+                      const parts = raw.split('|').map((s) => s.trim());
+                      if (parts.length >= 3 && parts[0].toUpperCase() === 'BITEPULSE-INVITE') {
+                        setAiBaseUrl(parts[1]);
+                        setAiApiKey(parts[2]);
+                        setAiModel('qwen3.8-flash');
+                        setInviteBundleText('');
+                        flashNotice('✓ 已自動解析中轉網址與邀請碼，請點擊下方「儲存 AI 設定」');
+                      } else {
+                        Alert.alert(
+                          '格式不正確',
+                          '請貼上完整邀請字串，例如：\nBITEPULSE-INVITE|https://xxx.workers.dev/v1|ALEX88'
+                        );
+                      }
+                    }}
+                  >
+                    <Text style={styles.secondaryBtnText}>解析</Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+
             <Text style={styles.fieldLabel}>
-              API Key（僅保存在本機 SQLite，匯出備份時自動脫敏）
+              {aiProvider === 'invite_proxy'
+                ? '專屬邀請碼'
+                : 'API Key（僅保存在本機 SQLite，匯出備份時自動脫敏）'}
             </Text>
             <View style={styles.inlineRow}>
               <TextInput
@@ -543,22 +591,26 @@ export default function ProfileSettingDetailScreen() {
                 value={aiApiKey}
                 onChangeText={setAiApiKey}
                 placeholder={
-                  aiProvider.startsWith('qwen')
+                  aiProvider === 'invite_proxy'
+                    ? '輸入朋友給你的邀請碼（如 ALEX88）'
+                    : aiProvider.startsWith('qwen')
                     ? '貼上阿里雲百煉 API Key (sk-...)'
                     : '貼上你的 API Key'
                 }
                 placeholderTextColor={colors.textMuted}
-                secureTextEntry={!showKeyText}
-                autoCapitalize="none"
+                secureTextEntry={!showKeyText && aiProvider !== 'invite_proxy'}
+                autoCapitalize={aiProvider === 'invite_proxy' ? 'characters' : 'none'}
                 autoCorrect={false}
               />
-              <Pressable style={styles.eyeBtn} onPress={() => setShowKeyText((v) => !v)}>
-                <Ionicons
-                  name={showKeyText ? 'eye-off-outline' : 'eye-outline'}
-                  size={18}
-                  color={colors.textSecondary}
-                />
-              </Pressable>
+              {aiProvider !== 'invite_proxy' && (
+                <Pressable style={styles.eyeBtn} onPress={() => setShowKeyText((v) => !v)}>
+                  <Ionicons
+                    name={showKeyText ? 'eye-off-outline' : 'eye-outline'}
+                    size={18}
+                    color={colors.textSecondary}
+                  />
+                </Pressable>
+              )}
             </View>
 
             <Text style={styles.fieldLabel}>視覺模型名稱</Text>
@@ -591,7 +643,9 @@ export default function ProfileSettingDetailScreen() {
             {aiProvider !== 'gemini' && (
               <>
                 <Text style={styles.fieldLabel}>
-                  {aiProvider === 'custom_openai'
+                  {aiProvider === 'invite_proxy'
+                    ? 'Cloudflare Worker 中轉網址'
+                    : aiProvider === 'custom_openai'
                     ? '自訂 Base URL'
                     : '專屬空間 Base URL（選填，留空使用預設域名）'}
                 </Text>
