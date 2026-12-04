@@ -22,6 +22,12 @@ export const AI_PROVIDER_PRESETS: Record<
   AIProvider,
   { label: string; baseUrl: string; defaultModel: string; hint: string }
 > = {
+  invite_proxy: {
+    label: '親友邀請碼（免配 Key）',
+    baseUrl: '',
+    defaultModel: 'qwen3.8-flash',
+    hint: '透過 Cloudflare Worker 中轉代理，貼上朋友給你的邀請字串即可免註冊使用（每日限額）',
+  },
   qwen_intl: {
     label: '阿里雲百煉（國際站）',
     baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
@@ -60,17 +66,25 @@ export function resolveAIConfig(profile: UserProfile | null): ResolvedAIConfig {
   const apiKey =
     (profile?.ai_api_key?.trim() || (provider === 'gemini' ? profile?.gemini_api_key?.trim() : '')) ??
     '';
-  const baseUrl =
+  const rawBaseUrl =
     provider === 'gemini'
       ? ''
       : profile?.ai_base_url?.trim() || preset.baseUrl;
+  const baseUrl =
+    provider === 'invite_proxy' && rawBaseUrl && !/\/v1\/?$/i.test(rawBaseUrl)
+      ? `${rawBaseUrl.replace(/\/+$/, '')}/v1`
+      : rawBaseUrl;
   const model = profile?.ai_model?.trim() || preset.defaultModel;
 
   return { provider, apiKey, baseUrl, model };
 }
 
 export function hasConfiguredAIKey(profile: UserProfile | null): boolean {
-  return resolveAIConfig(profile).apiKey.length > 0;
+  const cfg = resolveAIConfig(profile);
+  if (cfg.provider === 'invite_proxy') {
+    return cfg.apiKey.length > 0 && cfg.baseUrl.length > 0;
+  }
+  return cfg.apiKey.length > 0;
 }
 
 const JSON_FORMAT_SPEC = `

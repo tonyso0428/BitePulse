@@ -9,7 +9,12 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.bitepulse.app"
+      "bundleIdentifier": "com.bitepulse.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "允許 BitePulse 使用相機掃描食品條碼、拍攝餐點與營養成分標籤。",
+        "NSPhotoLibraryUsageDescription": "允許 BitePulse 存取相冊以選取餐點照片與營養成分表。",
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "com.bitepulse.app",

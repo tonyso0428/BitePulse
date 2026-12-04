@@ -2,7 +2,13 @@ export type AppLanguage = 'zh-HK' | 'zh-CN' | 'en';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
-export type AIProvider = 'qwen_intl' | 'qwen_hk' | 'qwen_cn' | 'gemini' | 'custom_openai';
+export type AIProvider =
+  | 'invite_proxy'
+  | 'qwen_intl'
+  | 'qwen_hk'
+  | 'qwen_cn'
+  | 'gemini'
+  | 'custom_openai';
 
 export type BiologicalSex = 'male' | 'female';
 
@@ -63,6 +69,7 @@ export interface UserProfile {
   ai_api_key: string | null;
   ai_base_url: string | null;
   ai_model: string | null;
+  has_onboarded: number; // 0 | 1
   updated_at: string;
 }
 

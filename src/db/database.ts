@@ -200,6 +200,14 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
       `ALTER TABLE user_profile ADD COLUMN nickname TEXT NOT NULL DEFAULT 'BitePulse 用戶'`
     );
   }
+  if (!profileCols.some((c) => c.name === 'has_onboarded')) {
+    await db.execAsync(
+      `ALTER TABLE user_profile ADD COLUMN has_onboarded INTEGER NOT NULL DEFAULT 0`
+    );
+    await db.runAsync(
+      `UPDATE user_profile SET has_onboarded = 1 WHERE id = 1 AND EXISTS (SELECT 1 FROM food_logs LIMIT 1)`
+    );
+  }
 
   // 将旧默认模型 qwen-vl-max 平滑升级为 qwen3.8-flash
   await db.runAsync(
@@ -388,7 +396,8 @@ export async function updateUserProfile(
       current_weight_kg = ?, target_weight_kg = ?, body_fat_pct = ?,
       activity_level = ?, goal_type = ?, workout_calorie_ratio = ?,
       daily_water_goal_ml = ?, language = ?, theme_mode = ?, gemini_api_key = ?,
-      ai_provider = ?, ai_api_key = ?, ai_base_url = ?, ai_model = ?, updated_at = ?
+      ai_provider = ?, ai_api_key = ?, ai_base_url = ?, ai_model = ?,
+      has_onboarded = ?, updated_at = ?
     WHERE id = 1`,
     [
       merged.nickname || 'BitePulse 用戶',
@@ -409,6 +418,7 @@ export async function updateUserProfile(
       merged.ai_api_key ?? null,
       merged.ai_base_url ?? null,
       merged.ai_model ?? null,
+      merged.has_onboarded ?? 1,
       merged.updated_at,
     ]
   );
