@@ -1,10 +1,12 @@
 import * as SQLite from 'expo-sqlite';
 import { HK_SEED_FOODS } from '@/src/db/seed-hk-foods';
 import {
+  CheckInStats,
   ConfidenceTier,
   FoodItem,
   FoodLog,
   FoodSource,
+  FoodTabFilter,
   MealPreset,
   MealPresetItem,
   MealType,
@@ -14,6 +16,7 @@ import {
   WeightLog,
   WorkoutLog,
 } from '@/src/types/models';
+import { formatDateISO, shiftDateISO } from '@/src/utils/date';
 import { buildFoodSearchKey, matchesSearchQuery, normalizeSearchKey } from '@/src/services/search';
 
 const DB_NAME = 'bitepulse.db';
@@ -39,6 +42,7 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
 
     CREATE TABLE IF NOT EXISTS user_profile (
       id INTEGER PRIMARY KEY CHECK (id = 1),
+      nickname TEXT NOT NULL DEFAULT 'BitePulse 用戶',
       height_cm REAL NOT NULL DEFAULT 172,
       birth_year INTEGER NOT NULL DEFAULT 1995,
       sex TEXT NOT NULL DEFAULT 'male',
@@ -191,6 +195,11 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
   if (!profileCols.some((c) => c.name === 'ai_model')) {
     await db.execAsync(`ALTER TABLE user_profile ADD COLUMN ai_model TEXT`);
   }
+  if (!profileCols.some((c) => c.name === 'nickname')) {
+    await db.execAsync(
+      `ALTER TABLE user_profile ADD COLUMN nickname TEXT NOT NULL DEFAULT 'BitePulse 用戶'`
+    );
+  }
 
   // 将旧默认模型 qwen-vl-max 平滑升级为 qwen3.8-flash
   await db.runAsync(
@@ -200,11 +209,11 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
   // 初始化默认个人档案（若不存在）
   await db.runAsync(
     `INSERT OR IGNORE INTO user_profile (
-      id, height_cm, birth_year, sex, current_weight_kg, target_weight_kg,
+      id, nickname, height_cm, birth_year, sex, current_weight_kg, target_weight_kg,
       body_fat_pct, activity_level, goal_type, workout_calorie_ratio,
       daily_water_goal_ml, language, theme_mode, gemini_api_key,
       ai_provider, ai_api_key, ai_base_url, ai_model, updated_at
-    ) VALUES (1, 172, 1995, 'male', 72, 66, NULL, 'light', 'cut', 0.8, 2000, 'zh-HK', 'system', NULL, 'qwen_intl', NULL, NULL, 'qwen3.8-flash', ?)`,
+    ) VALUES (1, 'BitePulse 用戶', 172, 1995, 'male', 72, 66, NULL, 'light', 'cut', 0.8, 2000, 'zh-HK', 'system', NULL, 'qwen_intl', NULL, NULL, 'qwen3.8-flash', ?)`,
     [now]
   );
 
@@ -375,13 +384,14 @@ export async function updateUserProfile(
 
   await db.runAsync(
     `UPDATE user_profile SET
-      height_cm = ?, birth_year = ?, sex = ?,
+      nickname = ?, height_cm = ?, birth_year = ?, sex = ?,
       current_weight_kg = ?, target_weight_kg = ?, body_fat_pct = ?,
       activity_level = ?, goal_type = ?, workout_calorie_ratio = ?,
       daily_water_goal_ml = ?, language = ?, theme_mode = ?, gemini_api_key = ?,
       ai_provider = ?, ai_api_key = ?, ai_base_url = ?, ai_model = ?, updated_at = ?
     WHERE id = 1`,
     [
+      merged.nickname || 'BitePulse 用戶',
       merged.height_cm,
       merged.birth_year,
       merged.sex,
@@ -411,23 +421,56 @@ export async function updateUserProfile(
 export async function searchFoods(options: {
   query?: string;
   brand?: string | null;
+  filter?: FoodTabFilter;
   includeOneOff?: boolean;
   limit?: number;
 }): Promise<FoodItem[]> {
   const db = await getDatabase();
-  const { query = '', brand = null, includeOneOff = false, limit = 80 } = options;
+  const { query = '', brand = null, filter = 'all', includeOneOff = false, limit = 80 } = options;
   const trimmed = query.trim();
+
+  const buildFilterSql = (alias = '') => {
+    const p = alias ? `${alias}.` : '';
+    let clause = '';
+    if (!includeOneOff && filter !== 'recent') clause += ` AND ${p}is_one_off = 0`;
+    if (filter === 'favorites') {
+      clause += ` AND ${p}is_pinned = 1`;
+    } else if (filter === 'custom') {
+      clause += ` AND ${p}source IN ('custom', 'ai_estimate', 'ocr')`;
+    }
+    return clause;
+  };
+
+  // 「最近記錄」视图：优先按最近饮食日志使用时间 + 最新创建时间倒序
+  if (filter === 'recent' && !trimmed) {
+    const recentRows = await db.getAllAsync<FoodItem>(
+      `SELECT f.* FROM foods f
+       LEFT JOIN (
+         SELECT food_id, MAX(created_at) AS last_logged_at
+         FROM food_logs
+         WHERE food_id IS NOT NULL
+         GROUP BY food_id
+       ) r ON f.id = r.food_id
+       WHERE (r.last_logged_at IS NOT NULL OR f.source IN ('custom', 'ai_estimate', 'ocr'))
+       ORDER BY COALESCE(r.last_logged_at, f.created_at) DESC
+       LIMIT ?`,
+      [limit]
+    );
+    return recentRows;
+  }
 
   // 无关键词时直接走索引分页，毫秒响应
   if (!trimmed) {
-    let sql = 'SELECT * FROM foods WHERE 1=1';
+    let sql = `SELECT * FROM foods WHERE 1=1${buildFilterSql()}`;
     const params: (string | number)[] = [];
-    if (!includeOneOff) sql += ' AND is_one_off = 0';
-    if (brand) {
+    if (brand && filter === 'all') {
       sql += ' AND brand_or_chain = ?';
       params.push(brand);
     }
-    sql += ' ORDER BY is_pinned DESC, use_count DESC, updated_at DESC LIMIT ?';
+    sql +=
+      filter === 'custom'
+        ? ' ORDER BY created_at DESC LIMIT ?'
+        : ' ORDER BY is_pinned DESC, use_count DESC, updated_at DESC LIMIT ?';
     params.push(limit);
     return db.getAllAsync<FoodItem>(sql, params);
   }
@@ -444,11 +487,10 @@ export async function searchFoods(options: {
       let sql = `
         SELECT f.* FROM foods f
         INNER JOIN foods_fts fts ON f.id = fts.food_id
-        WHERE foods_fts MATCH ?
+        WHERE foods_fts MATCH ?${buildFilterSql('f')}
       `;
       const params: (string | number)[] = [ftsQuery];
-      if (!includeOneOff) sql += ' AND f.is_one_off = 0';
-      if (brand) {
+      if (brand && filter === 'all') {
         sql += ' AND f.brand_or_chain = ?';
         params.push(brand);
       }
@@ -466,10 +508,9 @@ export async function searchFoods(options: {
 
   // 降级方案：基于 search_key 的子串匹配（支持中文任意位置模糊命中）
   const primaryToken = normalizedTokens[0] ?? '';
-  let sql = 'SELECT * FROM foods WHERE 1=1';
+  let sql = `SELECT * FROM foods WHERE 1=1${buildFilterSql()}`;
   const params: (string | number)[] = [];
-  if (!includeOneOff) sql += ' AND is_one_off = 0';
-  if (brand) {
+  if (brand && filter === 'all') {
     sql += ' AND brand_or_chain = ?';
     params.push(brand);
   }
@@ -482,6 +523,58 @@ export async function searchFoods(options: {
 
   const rows = await db.getAllAsync<FoodItem>(sql, params);
   return rows.filter((item) => matchesSearchQuery(item.search_key, trimmed)).slice(0, limit);
+}
+
+/**
+ * 自动打卡统计：基于每日饮食记录自动计算连续打卡、最长连续、累计天数与记录次数
+ */
+export async function getCheckInStats(): Promise<CheckInStats> {
+  const db = await getDatabase();
+  const [dateRows, countRow] = await Promise.all([
+    db.getAllAsync<{ log_date: string }>(
+      'SELECT DISTINCT log_date FROM food_logs ORDER BY log_date ASC'
+    ),
+    db.getFirstAsync<{ total: number }>('SELECT COUNT(*) as total FROM food_logs'),
+  ]);
+
+  const dates = dateRows.map((r) => r.log_date);
+  const totalDays = dates.length;
+  const totalLogs = countRow?.total ?? 0;
+
+  if (totalDays === 0) {
+    return { currentStreak: 0, longestStreak: 0, totalDays: 0, totalLogs: 0 };
+  }
+
+  // 计算历史最长连续天数
+  let longestStreak = 1;
+  let running = 1;
+  for (let i = 1; i < dates.length; i++) {
+    if (shiftDateISO(dates[i - 1], 1) === dates[i]) {
+      running += 1;
+      if (running > longestStreak) longestStreak = running;
+    } else {
+      running = 1;
+    }
+  }
+
+  // 计算当前连续打卡（若今天或昨天有记录，则往前连算）
+  const dateSet = new Set(dates);
+  const today = formatDateISO();
+  const yesterday = shiftDateISO(today, -1);
+
+  let currentStreak = 0;
+  let cursor = dateSet.has(today) ? today : dateSet.has(yesterday) ? yesterday : null;
+  while (cursor && dateSet.has(cursor)) {
+    currentStreak += 1;
+    cursor = shiftDateISO(cursor, -1);
+  }
+
+  return {
+    currentStreak,
+    longestStreak,
+    totalDays,
+    totalLogs,
+  };
 }
 
 export async function getDistinctBrands(): Promise<string[]> {

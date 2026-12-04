@@ -85,7 +85,7 @@ export default function TabsLayout() {
           title: t('tabs.settings'),
           tabBarIcon: ({ color, size }) => (
             <Ionicons
-              name="settings-outline"
+              name="person-outline"
               size={size}
               color={typeof color === 'string' ? color : colors.textMuted}
             />

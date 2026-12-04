@@ -11,7 +11,7 @@ const resources = {
         food: '食物庫',
         workout: '運動',
         stats: '趨勢',
-        settings: '設定',
+        settings: '個人',
       },
       today: {
         title: '今日看板',
@@ -122,7 +122,7 @@ const resources = {
         food: '食物库',
         workout: '运动',
         stats: '趋势',
-        settings: '设置',
+        settings: '个人',
       },
       today: {
         title: '今日看板',
@@ -233,7 +233,7 @@ const resources = {
         food: 'Foods',
         workout: 'Workout',
         stats: 'Trends',
-        settings: 'Settings',
+        settings: 'Profile',
       },
       today: {
         title: 'Today Dashboard',

@@ -56,6 +56,12 @@ export default function RootLayout() {
             presentation: 'card',
           }}
         />
+        <Stack.Screen
+          name="profile-setting"
+          options={{
+            presentation: 'card',
+          }}
+        />
       </Stack>
     </SafeAreaProvider>
   );
