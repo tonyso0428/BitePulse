@@ -44,7 +44,7 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
       body_fat_pct REAL,
       activity_level TEXT NOT NULL DEFAULT 'light',
       goal_type TEXT NOT NULL DEFAULT 'cut',
-      workout_calorie_ratio REAL NOT NULL DEFAULT 0.5,
+      workout_calorie_ratio REAL NOT NULL DEFAULT 0.8,
       daily_water_goal_ml INTEGER NOT NULL DEFAULT 2000,
       language TEXT NOT NULL DEFAULT 'zh-HK',
       theme_mode TEXT NOT NULL DEFAULT 'system',
@@ -192,7 +192,7 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
       body_fat_pct, activity_level, goal_type, workout_calorie_ratio,
       daily_water_goal_ml, language, theme_mode, gemini_api_key,
       ai_provider, ai_api_key, ai_base_url, ai_model, updated_at
-    ) VALUES (1, 172, 1995, 'male', 72, 66, NULL, 'light', 'cut', 0.5, 2000, 'zh-HK', 'system', NULL, 'qwen_intl', NULL, NULL, 'qwen3.8-flash', ?)`,
+    ) VALUES (1, 172, 1995, 'male', 72, 66, NULL, 'light', 'cut', 0.8, 2000, 'zh-HK', 'system', NULL, 'qwen_intl', NULL, NULL, 'qwen3.8-flash', ?)`,
     [now]
   );
 

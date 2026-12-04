@@ -15,7 +15,8 @@ export type ActivityLevel =
 
 export type GoalType = 'cut' | 'bulk' | 'recomp' | 'maintain';
 
-export type WorkoutCalorieRatio = 0 | 0.5 | 1;
+// 运动消耗折算比例（0 ~ 1，例如 0.8 代表计入 80% 运动消耗）
+export type WorkoutCalorieRatio = number;
 
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 
