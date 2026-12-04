@@ -1,5 +1,5 @@
 import Constants from 'expo-constants';
-import { Platform } from 'react-native';
+import { Platform, TurboModuleRegistry } from 'react-native';
 
 export interface HealthSyncResult {
   supported: boolean;
@@ -8,10 +8,22 @@ export interface HealthSyncResult {
   message: string;
 }
 
+function hasNativeHealthConnectModule(): boolean {
+  if (Platform.OS !== 'android') return false;
+  if (Constants.appOwnership === 'expo' || Constants.executionEnvironment === 'storeClient') {
+    return false;
+  }
+  try {
+    return TurboModuleRegistry.get('HealthConnect') != null;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Android Health Connect 真機適配層（對接小米運動健康 Mi Fitness / 紅米手錶 / 三星 / Google Fit）
- * - 獨立 Android APK 直接調用 react-native-health-connect v5 讀取今日步數與活動消耗
- * - Expo Go 預覽環境安全降級提示
+ * - 先透過 TurboModuleRegistry.get('HealthConnect') 安全探測原生模組是否存在，絕不觸發 getEnforcing 崩潰
+ * - 獨立 Android v0.2.0+ APK 直接調用 react-native-health-connect v5 讀取今日步數與活動消耗
  */
 export async function syncHealthConnectToday(): Promise<HealthSyncResult> {
   if (Platform.OS !== 'android') {
@@ -23,14 +35,13 @@ export async function syncHealthConnectToday(): Promise<HealthSyncResult> {
     };
   }
 
-  const isExpoGo = Constants.appOwnership === 'expo';
-  if (isExpoGo) {
+  if (!hasNativeHealthConnectModule()) {
     return {
       supported: false,
       stepsToday: 0,
       activeCaloriesKcal: 0,
       message:
-        '目前運行於 Expo Go 預覽環境，請安裝 BitePulse 獨立 Android APK 後即可直接透過 Health Connect 同步小米 / 紅米手錶步數與活動消耗。',
+        '目前運行的環境（Expo Go 或 v0.1.0 舊版 APK）尚未編入 Health Connect 原生模組。請安裝剛編譯的 BitePulse v0.2.0 獨立 APK 後，即可直接同步小米 / 紅米手錶步數與消耗。',
     };
   }
 
@@ -123,7 +134,7 @@ export async function syncHealthConnectToday(): Promise<HealthSyncResult> {
 }
 
 export async function openHealthConnectAppSettings(): Promise<void> {
-  if (Platform.OS !== 'android' || Constants.appOwnership === 'expo') return;
+  if (!hasNativeHealthConnectModule()) return;
   try {
     const hc = await import('react-native-health-connect');
     hc.openHealthConnectSettings();
