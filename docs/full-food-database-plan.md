@@ -112,6 +112,17 @@ src/db/packs/
 
 ---
 
-## 五、下一步启动建议
+## 五、0 成本月度 AI 自动巡检新品 + App 静态热更新架构（免虚拟机）
+
+为持续跟进香港各大连锁餐厅每月推出的新品与限定餐牌，无需购买虚拟机（VM/VPS），直接采用 **GitOps + Serverless 静态热更新** 闭环：
+
+1. **云端定时触发（GitHub Actions Cron）**：`.github/workflows/monthly-menu-sync.yml` 每月 1 号（及支持手动 `workflow_dispatch`）自动触发，在免费额度内运行 1–2 分钟。
+2. **AI 联网巡检 + 质检管线（`scripts/auto-update-menu.mjs`）**：调用阿里云百炼通义千问（`qwen3.8-flash` + 联网搜索），自动搜集本月香港主流品牌新品并结构化输出 4+3 七项营养，经能量守恒校验（`4P + 4C + 9F ≈ kcal`）与去重后写入 `data/packs/pack_monthly_new.json` 并递增 `data/packs/manifest.json` 版本号。
+3. **人工一键审核（Pull Request）**：工作流自动创建 PR 列出本月新增菜品清单，人工核对后点击 Merge 即可发布，避免 AI 幻觉直接污染主库。
+4. **App 端无感热更新（免重装 APK）**：App 内通过 [packUpdater.ts](../src/services/packUpdater.ts) 读取 GitHub Raw 上的 `data/packs/manifest.json`，仅下载版本号高于本地 `db_pack_versions` 的增量数据包并写入 SQLite，自动重建 FTS5 检索索引。
+
+---
+
+## 六、下一步启动建议
 
 推荐立刻从 **Sprint D1（SQLite FTS5 + 分包增量加载引擎 + 可信度徽章）+ Sprint D2（全量水果/蔬菜/基础食材库）** 开始，先把千级基础食材底座打牢，随后逐个攻克 **麥當勞 HK → 大快活/大家樂/美心MX → 譚仔/壽司郎/薩莉亞 → 便利店條碼包**，每完成一个大包就推送一版供你在真机实测搜索体验！

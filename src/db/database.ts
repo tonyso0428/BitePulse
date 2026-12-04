@@ -1,9 +1,10 @@
 import * as SQLite from 'expo-sqlite';
 import { HK_SEED_FOODS } from '@/src/db/seed-hk-foods';
-import { buildFoodSearchKey, matchesSearchQuery } from '@/src/services/search';
 import {
+  ConfidenceTier,
   FoodItem,
   FoodLog,
+  FoodSource,
   MealPreset,
   MealPresetItem,
   MealType,
@@ -13,11 +14,13 @@ import {
   WeightLog,
   WorkoutLog,
 } from '@/src/types/models';
+import { buildFoodSearchKey, matchesSearchQuery, normalizeSearchKey } from '@/src/services/search';
 
 const DB_NAME = 'bitepulse.db';
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let initPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+let ftsAvailable = false;
 
 export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
   if (dbInstance) return dbInstance;
@@ -79,7 +82,16 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
       is_one_off INTEGER NOT NULL DEFAULT 0,
       use_count INTEGER NOT NULL DEFAULT 0,
       source TEXT NOT NULL DEFAULT 'custom',
+      confidence_tier TEXT NOT NULL DEFAULT 'L3',
+      source_ref TEXT,
       created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS db_pack_versions (
+      pack_id TEXT PRIMARY KEY,
+      version INTEGER NOT NULL,
+      item_count INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL
     );
 
@@ -196,11 +208,92 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
     [now]
   );
 
+  // 平滑迁移：为旧版 foods 表补充 confidence_tier 与 source_ref 列
+  const foodCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(foods)');
+  if (!foodCols.some((c) => c.name === 'confidence_tier')) {
+    await db.execAsync(
+      `ALTER TABLE foods ADD COLUMN confidence_tier TEXT NOT NULL DEFAULT 'L3'`
+    );
+  }
+  if (!foodCols.some((c) => c.name === 'source_ref')) {
+    await db.execAsync(`ALTER TABLE foods ADD COLUMN source_ref TEXT`);
+  }
+
+  // 初始化 SQLite FTS5 全文检索虚拟表（优雅降级，确保万级数据毫秒检索）
+  try {
+    await db.execAsync(`
+      CREATE VIRTUAL TABLE IF NOT EXISTS foods_fts USING fts5(
+        food_id UNINDEXED,
+        search_key,
+        name_tc,
+        name_sc,
+        name_en,
+        brand_or_chain,
+        tokenize='unicode61'
+      );
+    `);
+    ftsAvailable = true;
+  } catch {
+    ftsAvailable = false;
+  }
+
   // 写入香港本地化预置食物库（幂等）
   await seedHKFoodsIfNeeded(db, now);
 
+  // 确保 FTS5 索引与主表同步
+  if (ftsAvailable) {
+    const ftsCount = await db.getFirstAsync<{ count: number }>(
+      'SELECT COUNT(*) as count FROM foods_fts'
+    );
+    const mainCount = await db.getFirstAsync<{ count: number }>(
+      'SELECT COUNT(*) as count FROM foods'
+    );
+    if ((ftsCount?.count ?? 0) !== (mainCount?.count ?? 0)) {
+      await rebuildFoodsFts(db);
+    }
+  }
+
   dbInstance = db;
   return db;
+}
+
+async function rebuildFoodsFts(db: SQLite.SQLiteDatabase): Promise<void> {
+  if (!ftsAvailable) return;
+  await db.withTransactionAsync(async () => {
+    await db.execAsync('DELETE FROM foods_fts');
+    await db.execAsync(`
+      INSERT INTO foods_fts (food_id, search_key, name_tc, name_sc, name_en, brand_or_chain)
+      SELECT id, search_key, name_tc, name_sc, name_en, COALESCE(brand_or_chain, '')
+      FROM foods
+    `);
+  });
+}
+
+async function upsertFoodFts(
+  db: SQLite.SQLiteDatabase,
+  row: {
+    id: string;
+    search_key: string;
+    name_tc: string;
+    name_sc: string;
+    name_en: string;
+    brand_or_chain: string | null;
+  }
+): Promise<void> {
+  if (!ftsAvailable) return;
+  await db.runAsync('DELETE FROM foods_fts WHERE food_id = ?', [row.id]);
+  await db.runAsync(
+    `INSERT INTO foods_fts (food_id, search_key, name_tc, name_sc, name_en, brand_or_chain)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [
+      row.id,
+      row.search_key,
+      row.name_tc,
+      row.name_sc,
+      row.name_en,
+      row.brand_or_chain ?? '',
+    ]
+  );
 }
 
 async function seedHKFoodsIfNeeded(db: SQLite.SQLiteDatabase, now: string): Promise<void> {
@@ -226,8 +319,8 @@ async function seedHKFoodsIfNeeded(db: SQLite.SQLiteDatabase, now: string): Prom
           id, name_tc, name_sc, name_en, search_key, brand_or_chain, category,
           custom_group, barcode, serving_label, serving_grams,
           calories, protein, carbs, fat, fiber, sodium, sugar,
-          is_pinned, is_one_off, use_count, source, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 'seed_hk', ?, ?)`,
+          is_pinned, is_one_off, use_count, source, confidence_tier, source_ref, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 'seed_hk', ?, NULL, ?, ?)`,
         [
           item.id,
           item.name_tc,
@@ -245,6 +338,11 @@ async function seedHKFoodsIfNeeded(db: SQLite.SQLiteDatabase, now: string): Prom
           item.fiber,
           item.sodium,
           item.sugar,
+          item.brand_or_chain === '麥當勞 HK' || item.brand_or_chain === 'Subway HK'
+            ? 'L1'
+            : item.brand_or_chain === '基礎食材'
+            ? 'L2'
+            : 'L3',
           now,
           now,
         ]
@@ -314,29 +412,76 @@ export async function searchFoods(options: {
   query?: string;
   brand?: string | null;
   includeOneOff?: boolean;
+  limit?: number;
 }): Promise<FoodItem[]> {
   const db = await getDatabase();
-  const { query = '', brand = null, includeOneOff = false } = options;
+  const { query = '', brand = null, includeOneOff = false, limit = 80 } = options;
+  const trimmed = query.trim();
 
+  // 无关键词时直接走索引分页，毫秒响应
+  if (!trimmed) {
+    let sql = 'SELECT * FROM foods WHERE 1=1';
+    const params: (string | number)[] = [];
+    if (!includeOneOff) sql += ' AND is_one_off = 0';
+    if (brand) {
+      sql += ' AND brand_or_chain = ?';
+      params.push(brand);
+    }
+    sql += ' ORDER BY is_pinned DESC, use_count DESC, updated_at DESC LIMIT ?';
+    params.push(limit);
+    return db.getAllAsync<FoodItem>(sql, params);
+  }
+
+  // 有关键词时优先走 FTS5 倒排索引（支持前缀匹配），命中不足再补充 LIKE 兜底
+  const normalizedTokens = trimmed
+    .split(/\s+/)
+    .map((tok) => normalizeSearchKey(tok))
+    .filter(Boolean);
+
+  if (ftsAvailable && normalizedTokens.length > 0) {
+    try {
+      const ftsQuery = normalizedTokens.map((t) => `${t.replace(/"/g, '')}*`).join(' AND ');
+      let sql = `
+        SELECT f.* FROM foods f
+        INNER JOIN foods_fts fts ON f.id = fts.food_id
+        WHERE foods_fts MATCH ?
+      `;
+      const params: (string | number)[] = [ftsQuery];
+      if (!includeOneOff) sql += ' AND f.is_one_off = 0';
+      if (brand) {
+        sql += ' AND f.brand_or_chain = ?';
+        params.push(brand);
+      }
+      sql += ' ORDER BY f.is_pinned DESC, f.use_count DESC, f.updated_at DESC LIMIT ?';
+      params.push(limit);
+
+      const ftsRows = await db.getAllAsync<FoodItem>(sql, params);
+      if (ftsRows.length > 0) {
+        return ftsRows;
+      }
+    } catch {
+      // FTS5 特殊字符查询异常时平滑降级到下方 LIKE 检索
+    }
+  }
+
+  // 降级方案：基于 search_key 的子串匹配（支持中文任意位置模糊命中）
+  const primaryToken = normalizedTokens[0] ?? '';
   let sql = 'SELECT * FROM foods WHERE 1=1';
   const params: (string | number)[] = [];
-
-  if (!includeOneOff) {
-    sql += ' AND is_one_off = 0';
-  }
+  if (!includeOneOff) sql += ' AND is_one_off = 0';
   if (brand) {
     sql += ' AND brand_or_chain = ?';
     params.push(brand);
   }
-
-  sql += ' ORDER BY is_pinned DESC, use_count DESC, updated_at DESC';
+  if (primaryToken) {
+    sql += ' AND search_key LIKE ?';
+    params.push(`%${primaryToken}%`);
+  }
+  sql += ' ORDER BY is_pinned DESC, use_count DESC, updated_at DESC LIMIT ?';
+  params.push(limit * 2);
 
   const rows = await db.getAllAsync<FoodItem>(sql, params);
-  if (!query.trim()) {
-    return rows;
-  }
-
-  return rows.filter((item) => matchesSearchQuery(item.search_key, query));
+  return rows.filter((item) => matchesSearchQuery(item.search_key, trimmed)).slice(0, limit);
 }
 
 export async function getDistinctBrands(): Promise<string[]> {
@@ -367,8 +512,13 @@ export async function toggleFoodPinned(foodId: string): Promise<void> {
 }
 
 export async function saveCustomFood(
-  input: Omit<FoodItem, 'id' | 'search_key' | 'use_count' | 'created_at' | 'updated_at'> & {
+  input: Omit<
+    FoodItem,
+    'id' | 'search_key' | 'use_count' | 'created_at' | 'updated_at' | 'confidence_tier' | 'source_ref'
+  > & {
     id?: string;
+    confidence_tier?: ConfidenceTier;
+    source_ref?: string | null;
   }
 ): Promise<FoodItem> {
   const db = await getDatabase();
@@ -382,14 +532,17 @@ export async function saveCustomFood(
     input.category,
     input.custom_group,
   ]);
+  const tier: ConfidenceTier =
+    input.confidence_tier ??
+    (input.source === 'open_food_facts' || input.source === 'ocr' ? 'L2' : 'L3');
 
   await db.runAsync(
     `INSERT OR REPLACE INTO foods (
       id, name_tc, name_sc, name_en, search_key, brand_or_chain, category,
       custom_group, barcode, serving_label, serving_grams,
       calories, protein, carbs, fat, fiber, sodium, sugar,
-      is_pinned, is_one_off, use_count, source, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+      is_pinned, is_one_off, use_count, source, confidence_tier, source_ref, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
     [
       id,
       input.name_tc,
@@ -412,14 +565,130 @@ export async function saveCustomFood(
       input.is_pinned,
       input.is_one_off,
       input.source,
+      tier,
+      input.source_ref ?? null,
       now,
       now,
     ]
   );
 
+  await upsertFoodFts(db, {
+    id,
+    search_key: searchKey,
+    name_tc: input.name_tc,
+    name_sc: input.name_sc,
+    name_en: input.name_en,
+    brand_or_chain: input.brand_or_chain,
+  });
+
   const saved = await db.getFirstAsync<FoodItem>('SELECT * FROM foods WHERE id = ?', [id]);
   if (!saved) throw new Error('Failed to save food');
   return saved;
+}
+
+export interface DataPackFoodInput {
+  id: string;
+  name_tc: string;
+  name_sc: string;
+  name_en: string;
+  brand_or_chain?: string | null;
+  category: string;
+  barcode?: string | null;
+  serving_label: string;
+  serving_grams: number;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  fiber: number;
+  sodium: number;
+  sugar: number;
+  confidence_tier?: ConfidenceTier;
+  source_ref?: string | null;
+  source?: FoodSource;
+}
+
+export async function getInstalledPackVersions(): Promise<Record<string, number>> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ pack_id: string; version: number }>(
+    'SELECT pack_id, version FROM db_pack_versions'
+  );
+  const map: Record<string, number> = {};
+  for (const r of rows) {
+    map[r.pack_id] = r.version;
+  }
+  return map;
+}
+
+export async function getTotalFoodCount(): Promise<number> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ count: number }>(
+    'SELECT COUNT(*) as count FROM foods WHERE is_one_off = 0'
+  );
+  return row?.count ?? 0;
+}
+
+export async function importFoodPack(
+  packId: string,
+  version: number,
+  items: DataPackFoodInput[]
+): Promise<number> {
+  const db = await getDatabase();
+  const now = new Date().toISOString();
+
+  await db.withTransactionAsync(async () => {
+    for (const item of items) {
+      const searchKey = buildFoodSearchKey([
+        item.name_tc,
+        item.name_sc,
+        item.name_en,
+        item.brand_or_chain ?? null,
+        item.category,
+      ]);
+
+      await db.runAsync(
+        `INSERT OR IGNORE INTO foods (
+          id, name_tc, name_sc, name_en, search_key, brand_or_chain, category,
+          custom_group, barcode, serving_label, serving_grams,
+          calories, protein, carbs, fat, fiber, sodium, sugar,
+          is_pinned, is_one_off, use_count, source, confidence_tier, source_ref, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?)`,
+        [
+          item.id,
+          item.name_tc,
+          item.name_sc,
+          item.name_en,
+          searchKey,
+          item.brand_or_chain ?? null,
+          item.category,
+          item.barcode ?? null,
+          item.serving_label,
+          item.serving_grams,
+          item.calories,
+          item.protein,
+          item.carbs,
+          item.fat,
+          item.fiber,
+          item.sodium,
+          item.sugar,
+          item.source ?? 'data_pack',
+          item.confidence_tier ?? 'L2',
+          item.source_ref ?? packId,
+          now,
+          now,
+        ]
+      );
+    }
+
+    await db.runAsync(
+      `INSERT OR REPLACE INTO db_pack_versions (pack_id, version, item_count, updated_at)
+       VALUES (?, ?, ?, ?)`,
+      [packId, version, items.length, now]
+    );
+  });
+
+  await rebuildFoodsFts(db);
+  return items.length;
 }
 
 // === Daily Logs Repositories ===
