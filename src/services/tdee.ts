@@ -1,0 +1,185 @@
+import {
+  ActivityLevel,
+  DailyNutritionTarget,
+  FoodItem,
+  GoalType,
+  NutritionFacts,
+  UnitMode,
+  UserProfile,
+  WeightLog,
+} from '@/src/types/models';
+
+const ACTIVITY_MULTIPLIERS: Record<ActivityLevel, number> = {
+  sedentary: 1.2,
+  light: 1.375,
+  moderate: 1.55,
+  active: 1.725,
+  very_active: 1.9,
+};
+
+const GOAL_PROTEIN_PER_KG: Record<GoalType, number> = {
+  cut: 1.8,
+  recomp: 1.8,
+  bulk: 1.6,
+  maintain: 1.4,
+};
+
+export function getAgeFromBirthYear(birthYear: number, referenceYear = new Date().getFullYear()): number {
+  return Math.max(12, Math.min(100, referenceYear - birthYear));
+}
+
+/**
+ * 计算基础代谢率 (BMR)
+ * - 若用户提供了体脂率，使用更精准的 Katch-McArdle 公式
+ * - 否则使用 Mifflin-St Jeor 公式
+ */
+export function calculateBMR(profile: UserProfile): number {
+  const { current_weight_kg, height_cm, birth_year, sex, body_fat_pct } = profile;
+
+  if (body_fat_pct !== null && body_fat_pct > 3 && body_fat_pct < 65) {
+    const leanBodyMass = current_weight_kg * (1 - body_fat_pct / 100);
+    return Math.round(370 + 21.6 * leanBodyMass);
+  }
+
+  const age = getAgeFromBirthYear(birth_year);
+  const sexOffset = sex === 'male' ? 5 : -161;
+  return Math.round(10 * current_weight_kg + 6.25 * height_cm - 5 * age + sexOffset);
+}
+
+/**
+ * 动态计算每日热量与「4+3」完整营养目标
+ */
+export function calculateDailyTargets(
+  profile: UserProfile,
+  workoutCaloriesBurned = 0
+): DailyNutritionTarget {
+  const bmr = calculateBMR(profile);
+  const tdee = Math.round(bmr * ACTIVITY_MULTIPLIERS[profile.activity_level]);
+
+  let goalDelta = 0;
+  if (profile.goal_type === 'cut') {
+    goalDelta = -Math.min(500, Math.round(tdee * 0.18));
+  } else if (profile.goal_type === 'bulk') {
+    goalDelta = 250;
+  } else if (profile.goal_type === 'recomp') {
+    goalDelta = -100;
+  }
+
+  const minSafeCalories = profile.sex === 'male' ? 1500 : 1200;
+  const baseCalories = Math.max(minSafeCalories, tdee + goalDelta);
+  const workoutBonus = Math.round(workoutCaloriesBurned * profile.workout_calorie_ratio);
+  const totalCalories = baseCalories + workoutBonus;
+
+  // 蛋白质（g）
+  const proteinGrams = Math.round(profile.current_weight_kg * GOAL_PROTEIN_PER_KG[profile.goal_type]);
+  const proteinCalories = proteinGrams * 4;
+
+  // 脂肪（g）：占总热量 25%
+  const fatCalories = Math.round(totalCalories * 0.25);
+  const fatGrams = Math.round(fatCalories / 9);
+
+  // 碳水（g）：剩余热量
+  const remainingCalories = Math.max(200, totalCalories - proteinCalories - fatGrams * 9);
+  const carbsGrams = Math.round(remainingCalories / 4);
+
+  // 3 项关键健康指标
+  const fiberGrams = Math.max(25, Math.round((totalCalories / 1000) * 14));
+  const sodiumMg = 2000; // WHO 建议每日钠上限 2000mg（香港外食重点预警）
+  const sugarGrams = Math.min(50, Math.round((totalCalories * 0.1) / 4));
+
+  return {
+    bmr,
+    tdee,
+    base_calories: baseCalories,
+    workout_bonus_calories: workoutBonus,
+    calories: totalCalories,
+    protein: proteinGrams,
+    carbs: carbsGrams,
+    fat: fatGrams,
+    fiber: fiberGrams,
+    sodium: sodiumMg,
+    sugar: sugarGrams,
+  };
+}
+
+/**
+ * 按份（serving）或克数（grams）换算 7 项营养数据
+ */
+export function scaleNutrition(
+  food: Pick<
+    FoodItem,
+    'serving_grams' | 'calories' | 'protein' | 'carbs' | 'fat' | 'fiber' | 'sodium' | 'sugar'
+  >,
+  quantity: number,
+  unitMode: UnitMode
+): NutritionFacts {
+  const ratio =
+    unitMode === 'serving'
+      ? quantity
+      : food.serving_grams > 0
+      ? quantity / food.serving_grams
+      : 0;
+
+  const round1 = (val: number) => Math.round(val * 10) / 10;
+
+  return {
+    calories: Math.round(food.calories * ratio),
+    protein: round1(food.protein * ratio),
+    carbs: round1(food.carbs * ratio),
+    fat: round1(food.fat * ratio),
+    fiber: round1(food.fiber * ratio),
+    sodium: Math.round(food.sodium * ratio),
+    sugar: round1(food.sugar * ratio),
+  };
+}
+
+export function sumNutrition(items: NutritionFacts[]): NutritionFacts {
+  const totals = items.reduce<NutritionFacts>(
+    (acc, item) => ({
+      calories: acc.calories + item.calories,
+      protein: acc.protein + item.protein,
+      carbs: acc.carbs + item.carbs,
+      fat: acc.fat + item.fat,
+      fiber: acc.fiber + item.fiber,
+      sodium: acc.sodium + item.sodium,
+      sugar: acc.sugar + item.sugar,
+    }),
+    { calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, sodium: 0, sugar: 0 }
+  );
+
+  const round1 = (val: number) => Math.round(val * 10) / 10;
+  return {
+    calories: Math.round(totals.calories),
+    protein: round1(totals.protein),
+    carbs: round1(totals.carbs),
+    fat: round1(totals.fat),
+    fiber: round1(totals.fiber),
+    sodium: Math.round(totals.sodium),
+    sugar: round1(totals.sugar),
+  };
+}
+
+export interface WeightTrendPoint {
+  log_date: string;
+  weight_kg: number;
+  moving_avg_7d: number;
+}
+
+/**
+ * 计算体重 7 日移动平均线（Trend Weight）
+ * 按日期升序排列，每个点取此前最多 7 条有效记录的均值
+ */
+export function calculateWeightMovingAverage(logs: WeightLog[]): WeightTrendPoint[] {
+  const sorted = [...logs].sort((a, b) => a.log_date.localeCompare(b.log_date));
+  return sorted.map((item, idx) => {
+    const start = Math.max(0, idx - 6);
+    const windowSlice = sorted.slice(start, idx + 1);
+    const avg =
+      windowSlice.reduce((sum, entry) => sum + entry.weight_kg, 0) / windowSlice.length;
+    return {
+      log_date: item.log_date,
+      weight_kg: item.weight_kg,
+      moving_avg_7d: Math.round(avg * 100) / 100,
+    };
+  });
+}

@@ -1,0 +1,439 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  FlatList,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useTranslation } from 'react-i18next';
+import { Card } from '@/src/components/Card';
+import { getDistinctBrands, searchFoods, toggleFoodPinned } from '@/src/db/database';
+import { getLocalizedFoodName } from '@/src/i18n';
+import { useAppStore } from '@/src/stores/useAppStore';
+import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
+import { useTheme } from '@/src/theme/useTheme';
+import { FoodItem, MealType } from '@/src/types/models';
+
+const MEAL_TABS: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
+
+export default function FoodLibraryScreen() {
+  const { t } = useTranslation();
+  const router = useRouter();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
+  const lang = useAppStore((s) => s.profile?.language ?? 'zh-HK');
+  const selectedMealType = useAppStore((s) => s.selectedMealType);
+  const setSelectedMealType = useAppStore((s) => s.setSelectedMealType);
+  const logFoodItem = useAppStore((s) => s.logFoodItem);
+
+  const [query, setQuery] = useState('');
+  const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
+  const [brands, setBrands] = useState<string[]>([]);
+  const [foods, setFoods] = useState<FoodItem[]>([]);
+  const [lastLoggedId, setLastLoggedId] = useState<string | null>(null);
+
+  const loadFoods = useCallback(async () => {
+    const [brandList, foodList] = await Promise.all([
+      getDistinctBrands(),
+      searchFoods({ query, brand: selectedBrand }),
+    ]);
+    setBrands(brandList);
+    setFoods(foodList);
+  }, [query, selectedBrand]);
+
+  useEffect(() => {
+    loadFoods();
+  }, [loadFoods]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadFoods();
+    }, [loadFoods])
+  );
+
+  const handleQuickLog = async (food: FoodItem) => {
+    await logFoodItem({ food, quantity: 1, unitMode: 'serving' });
+    setLastLoggedId(food.id);
+    setTimeout(() => setLastLoggedId(null), 900);
+    await loadFoods();
+  };
+
+  const handleTogglePin = async (foodId: string) => {
+    await toggleFoodPinned(foodId);
+    await loadFoods();
+  };
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
+      <View style={styles.container}>
+        <View style={styles.headerRow}>
+          <Text style={styles.pageTitle}>{t('food.title')}</Text>
+          <View style={styles.actionRow}>
+            <Pressable style={styles.iconBtn} onPress={() => router.push('/scanner')}>
+              <Ionicons name="barcode-outline" size={18} color={colors.textPrimary} />
+            </Pressable>
+            <Pressable style={styles.primaryBtn} onPress={() => router.push('/food-editor')}>
+              <Ionicons name="add" size={16} color={colors.textInverse} />
+              <Text style={styles.primaryBtnText}>{t('food.newCustom')}</Text>
+            </Pressable>
+          </View>
+        </View>
+
+        <View style={styles.mealChipRow}>
+          {MEAL_TABS.map((meal) => {
+            const active = selectedMealType === meal;
+            return (
+              <Pressable
+                key={meal}
+                style={[styles.mealChip, active && styles.mealChipActive]}
+                onPress={() => setSelectedMealType(meal)}
+              >
+                <Text style={[styles.mealChipText, active && styles.mealChipTextActive]}>
+                  {t(`meals.${meal}`)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <View style={styles.searchBox}>
+          <Ionicons name="search-outline" size={18} color={colors.textMuted} />
+          <TextInput
+            style={styles.searchInput}
+            placeholder={t('food.searchPlaceholder')}
+            placeholderTextColor={colors.textMuted}
+            value={query}
+            onChangeText={setQuery}
+            returnKeyType="search"
+          />
+          {query.length > 0 && (
+            <Pressable onPress={() => setQuery('')} hitSlop={8}>
+              <Ionicons name="close-circle" size={18} color={colors.textMuted} />
+            </Pressable>
+          )}
+        </View>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.brandRow}
+          style={styles.brandScroll}
+        >
+          <Pressable
+            style={[styles.brandChip, selectedBrand === null && styles.brandChipActive]}
+            onPress={() => setSelectedBrand(null)}
+          >
+            <Text style={[styles.brandText, selectedBrand === null && styles.brandTextActive]}>
+              {t('food.allBrands')}
+            </Text>
+          </Pressable>
+          {brands.map((brand) => {
+            const active = selectedBrand === brand;
+            return (
+              <Pressable
+                key={brand}
+                style={[styles.brandChip, active && styles.brandChipActive]}
+                onPress={() => setSelectedBrand(active ? null : brand)}
+              >
+                <Text style={[styles.brandText, active && styles.brandTextActive]}>{brand}</Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
+        <FlatList
+          data={foods}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.listContent}
+          showsVerticalScrollIndicator={false}
+          ListEmptyComponent={<Text style={styles.emptyText}>{t('food.noResults')}</Text>}
+          renderItem={({ item }) => {
+            const isHighSodium = item.sodium >= 1000;
+            const justLogged = lastLoggedId === item.id;
+            return (
+              <Card style={styles.foodCard} padded={false}>
+                <View style={styles.foodCardInner}>
+                  <View style={styles.foodMain}>
+                    <View style={styles.foodNameRow}>
+                      {item.is_pinned === 1 && (
+                        <Ionicons
+                          name="pin"
+                          size={14}
+                          color={colors.primary}
+                          style={{ marginRight: 4 }}
+                        />
+                      )}
+                      <Text style={styles.foodName} numberOfLines={1}>
+                        {getLocalizedFoodName(item, lang)}
+                      </Text>
+                    </View>
+                    <Text style={styles.foodSub}>
+                      {item.brand_or_chain ? `${item.brand_or_chain} · ` : ''}
+                      {item.serving_label} ({item.serving_grams}g)
+                    </Text>
+                    <View style={styles.macroPillRow}>
+                      <Text style={styles.macroTag}>P {item.protein}g</Text>
+                      <Text style={styles.macroTag}>C {item.carbs}g</Text>
+                      <Text style={styles.macroTag}>F {item.fat}g</Text>
+                      <Text style={[styles.macroTag, isHighSodium && styles.highSodiumTag]}>
+                        Na {item.sodium}mg
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.foodRight}>
+                    <Text style={styles.foodKcal}>{item.calories} kcal</Text>
+                    <View style={styles.foodBtnRow}>
+                      <Pressable
+                        style={styles.pinBtn}
+                        onPress={() => handleTogglePin(item.id)}
+                        hitSlop={6}
+                      >
+                        <Ionicons
+                          name={item.is_pinned === 1 ? 'pin' : 'pin-outline'}
+                          size={16}
+                          color={item.is_pinned === 1 ? colors.primary : colors.textMuted}
+                        />
+                      </Pressable>
+                      <Pressable
+                        style={[styles.quickAddBtn, justLogged && styles.quickAddBtnDone]}
+                        onPress={() => handleQuickLog(item)}
+                      >
+                        <Text
+                          style={[
+                            styles.quickAddText,
+                            justLogged && { color: colors.textInverse },
+                          ]}
+                        >
+                          {justLogged ? '✓' : t('food.quickAdd')}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                </View>
+              </Card>
+            );
+          }}
+        />
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    container: {
+      flex: 1,
+      paddingHorizontal: Spacing.lg,
+      paddingTop: Spacing.md,
+    },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: Spacing.md,
+    },
+    pageTitle: {
+      fontSize: 20,
+      fontWeight: '800',
+      color: colors.textPrimary,
+    },
+    actionRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    iconBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: Radius.full,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    primaryBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.primary,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: Radius.full,
+      gap: 4,
+    },
+    primaryBtnText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textInverse,
+    },
+    mealChipRow: {
+      flexDirection: 'row',
+      gap: 6,
+      marginBottom: Spacing.md,
+    },
+    mealChip: {
+      flex: 1,
+      paddingVertical: 7,
+      borderRadius: Radius.md,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+      alignItems: 'center',
+    },
+    mealChipActive: {
+      backgroundColor: colors.primaryLight,
+      borderColor: colors.primary,
+    },
+    mealChipText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
+    mealChipTextActive: {
+      color: colors.primaryDark,
+    },
+    searchBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderRadius: Radius.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 12,
+      height: 44,
+      gap: 8,
+      marginBottom: Spacing.sm,
+    },
+    searchInput: {
+      flex: 1,
+      fontSize: 14,
+      color: colors.textPrimary,
+    },
+    brandScroll: {
+      maxHeight: 38,
+      marginBottom: Spacing.md,
+    },
+    brandRow: {
+      gap: 8,
+      alignItems: 'center',
+    },
+    brandChip: {
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: Radius.full,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+    },
+    brandChipActive: {
+      backgroundColor: colors.textPrimary,
+      borderColor: colors.textPrimary,
+    },
+    brandText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
+    brandTextActive: {
+      color: colors.textInverse,
+    },
+    listContent: {
+      paddingBottom: 28,
+      gap: 10,
+    },
+    emptyText: {
+      textAlign: 'center',
+      color: colors.textMuted,
+      marginTop: 40,
+      fontSize: 14,
+    },
+    foodCard: {
+      padding: 14,
+    },
+    foodCardInner: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: 10,
+    },
+    foodMain: {
+      flex: 1,
+    },
+    foodNameRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    foodName: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: colors.textPrimary,
+      flex: 1,
+    },
+    foodSub: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      marginTop: 3,
+    },
+    macroPillRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+      marginTop: 6,
+    },
+    macroTag: {
+      fontSize: 11,
+      color: colors.textSecondary,
+      backgroundColor: colors.surfaceMuted,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 6,
+    },
+    highSodiumTag: {
+      backgroundColor: colors.dangerBg,
+      color: colors.danger,
+      fontWeight: '700',
+    },
+    foodRight: {
+      alignItems: 'flex-end',
+      gap: 8,
+    },
+    foodKcal: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.textPrimary,
+    },
+    foodBtnRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    pinBtn: {
+      padding: 4,
+    },
+    quickAddBtn: {
+      backgroundColor: colors.primaryLight,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: Radius.full,
+    },
+    quickAddBtnDone: {
+      backgroundColor: colors.primary,
+    },
+    quickAddText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.primaryDark,
+    },
+  });
