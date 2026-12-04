@@ -25,25 +25,25 @@ export const AI_PROVIDER_PRESETS: Record<
   qwen_intl: {
     label: '阿里雲百煉（國際站）',
     baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
-    defaultModel: 'qwen-vl-max',
-    hint: '適合香港/海外使用國際站 alibabacloud.com 申請的 API Key',
+    defaultModel: 'qwen3.8-flash',
+    hint: '新加坡地域（ap-southeast-1），推薦模型 qwen3.8-flash',
   },
   qwen_hk: {
     label: '阿里雲百煉（香港地域）',
     baseUrl: 'https://cn-hongkong.dashscope.aliyuncs.com/compatible-mode/v1',
-    defaultModel: 'qwen-vl-max',
-    hint: '適合開通中國香港地域的百煉 API Key',
+    defaultModel: 'qwen3.8-flash',
+    hint: '中國香港地域（cn-hongkong），推薦模型 qwen3.8-flash',
   },
   qwen_cn: {
     label: '阿里雲百煉（中國內地）',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    defaultModel: 'qwen-vl-max',
-    hint: '適合中國站 aliyun.com 申請的百煉 API Key',
+    defaultModel: 'qwen3.8-flash',
+    hint: '中國站北京地域（cn-beijing），推薦模型 qwen3.8-flash',
   },
   custom_openai: {
     label: '自訂 OpenAI 相容',
     baseUrl: 'https://openrouter.ai/api/v1',
-    defaultModel: 'qwen/qwen2.5-vl-72b-instruct',
+    defaultModel: 'qwen/qwen3.8-flash',
     hint: '支援任意 OpenAI Chat Completions 相容視覺介面',
   },
   gemini: {
@@ -61,9 +61,9 @@ export function resolveAIConfig(profile: UserProfile | null): ResolvedAIConfig {
     (profile?.ai_api_key?.trim() || (provider === 'gemini' ? profile?.gemini_api_key?.trim() : '')) ??
     '';
   const baseUrl =
-    provider === 'custom_openai'
-      ? profile?.ai_base_url?.trim() || preset.baseUrl
-      : preset.baseUrl;
+    provider === 'gemini'
+      ? ''
+      : profile?.ai_base_url?.trim() || preset.baseUrl;
   const model = profile?.ai_model?.trim() || preset.defaultModel;
 
   return { provider, apiKey, baseUrl, model };
@@ -160,6 +160,7 @@ async function callOpenAICompatible(params: {
           type: 'image_url',
           image_url: {
             url: `data:${imageMime};base64,${imageBase64}`,
+            detail: 'high',
           },
         },
         {
