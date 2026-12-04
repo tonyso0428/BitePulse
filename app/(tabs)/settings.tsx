@@ -53,7 +53,7 @@ const ACTIVITY_OPTIONS: Array<{ code: ActivityLevel; label: string }> = [
 ];
 
 const GOALS: GoalType[] = ['cut', 'recomp', 'maintain', 'bulk'];
-const RATIOS: WorkoutCalorieRatio[] = [0, 0.5, 1];
+const RATIO_PRESETS: WorkoutCalorieRatio[] = [0, 0.5, 0.7, 0.8, 1];
 
 export default function SettingsScreen() {
   const { t } = useTranslation();
@@ -79,6 +79,9 @@ export default function SettingsScreen() {
   );
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>(
     profile?.activity_level ?? 'light'
+  );
+  const [customRatioStr, setCustomRatioStr] = useState(
+    String(Math.round((profile?.workout_calorie_ratio ?? 0.8) * 100))
   );
   const [savedNotice, setSavedNotice] = useState(false);
 
@@ -108,6 +111,7 @@ export default function SettingsScreen() {
     setTargetWeightStr(String(profile.target_weight_kg));
     setBodyFatStr(profile.body_fat_pct !== null ? String(profile.body_fat_pct) : '');
     setActivityLevel(profile.activity_level);
+    setCustomRatioStr(String(Math.round(profile.workout_calorie_ratio * 100)));
     const provider = profile.ai_provider ?? 'qwen_intl';
     setAiProvider(provider);
     setAiApiKey(profile.ai_api_key ?? profile.gemini_api_key ?? '');
@@ -363,15 +367,20 @@ export default function SettingsScreen() {
             })}
           </View>
 
-          <Text style={styles.fieldLabel}>{t('settings.workoutRatio')}</Text>
+          <Text style={styles.fieldLabel}>
+            {t('settings.workoutRatio')}（推薦 80%，抵銷手錶約 20% 誤差）
+          </Text>
           <View style={styles.chipRow}>
-            {RATIOS.map((ratio) => {
-              const active = profile.workout_calorie_ratio === ratio;
+            {RATIO_PRESETS.map((ratio) => {
+              const active = Math.round(profile.workout_calorie_ratio * 100) === Math.round(ratio * 100);
               return (
                 <Pressable
                   key={ratio}
                   style={[styles.chip, active && styles.chipActive]}
-                  onPress={() => patchProfile({ workout_calorie_ratio: ratio })}
+                  onPress={() => {
+                    setCustomRatioStr(String(Math.round(ratio * 100)));
+                    patchProfile({ workout_calorie_ratio: ratio });
+                  }}
                 >
                   <Text style={[styles.chipText, active && styles.chipTextActive]}>
                     {Math.round(ratio * 100)}%
@@ -379,6 +388,26 @@ export default function SettingsScreen() {
                 </Pressable>
               );
             })}
+          </View>
+          <View style={styles.customRatioRow}>
+            <TextInput
+              style={[styles.input, { flex: 1 }]}
+              value={customRatioStr}
+              onChangeText={setCustomRatioStr}
+              keyboardType="number-pad"
+              placeholder="自訂 0–100"
+              placeholderTextColor={colors.textMuted}
+            />
+            <Pressable
+              style={styles.applyRatioBtn}
+              onPress={() => {
+                const pct = Math.max(0, Math.min(100, Math.round(Number(customRatioStr) || 0)));
+                setCustomRatioStr(String(pct));
+                patchProfile({ workout_calorie_ratio: pct / 100 });
+              }}
+            >
+              <Text style={styles.applyRatioBtnText}>套用 %</Text>
+            </Pressable>
           </View>
         </Card>
 
@@ -755,6 +784,25 @@ const createStyles = (colors: ThemeColors) =>
       backgroundColor: colors.surfaceMuted,
       alignItems: 'center',
       justifyContent: 'center',
+    },
+    customRatioRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginTop: 10,
+    },
+    applyRatioBtn: {
+      height: 40,
+      paddingHorizontal: 14,
+      borderRadius: Radius.md,
+      backgroundColor: colors.primaryLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    applyRatioBtnText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.primaryDark,
     },
     langList: {
       gap: 8,
