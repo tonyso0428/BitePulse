@@ -73,6 +73,7 @@ npx expo start
 - [UI/UX 2.0 全面改良設計規劃報告](docs/ui-ux-v2-plan.md)
 - [AI 香港連鎖新品發掘與營養推敲標準手冊（AI SOP）](docs/ai-nutrition-discovery-sop.md)
 - [App 內一鍵 AI 自動搜新品更新系統規劃](docs/in-app-ai-menu-updater-plan.md)
+- [香港連鎖 Gym 餐與港式點餐客製化試算器規劃](docs/hk-gym-meals-and-order-modifiers-plan.md)
 
 ---
 
