@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
+import { AiMenuDiscoveryModal } from '@/src/components/AiMenuDiscoveryModal';
 import { BrandLogo } from '@/src/components/BrandLogo';
 import { BrandPickerModal } from '@/src/components/BrandPickerModal';
 import { Card } from '@/src/components/Card';
@@ -66,6 +67,7 @@ export default function FoodLibraryScreen() {
   }, [params.tab]);
   const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
   const [showBrandPicker, setShowBrandPicker] = useState(false);
+  const [showAiDiscovery, setShowAiDiscovery] = useState(false);
   const [brands, setBrands] = useState<string[]>([]);
   const [foods, setFoods] = useState<FoodItem[]>([]);
   const [totalCount, setTotalCount] = useState<number>(0);
@@ -244,9 +246,18 @@ export default function FoodLibraryScreen() {
                 }}
               >
                 <Ionicons name="close" size={15} color={colors.textSecondary} />
-                <Text style={styles.clearBrandText}>清除</Text>
               </Pressable>
             )}
+            <Pressable
+              style={styles.aiDiscoverBtn}
+              onPress={() => {
+                hapticLight();
+                setShowAiDiscovery(true);
+              }}
+            >
+              <Ionicons name="sparkles" size={14} color={colors.primaryDark} />
+              <Text style={styles.aiDiscoverText}>搜新品</Text>
+            </Pressable>
           </View>
         )}
 
@@ -370,6 +381,15 @@ export default function FoodLibraryScreen() {
         selectedBrand={selectedBrand}
         onSelect={setSelectedBrand}
         onClose={() => setShowBrandPicker(false)}
+      />
+
+      <AiMenuDiscoveryModal
+        visible={showAiDiscovery}
+        initialBrand={selectedBrand}
+        onClose={() => setShowAiDiscovery(false)}
+        onImported={() => {
+          loadFoods();
+        }}
       />
     </SafeAreaView>
   );
@@ -556,6 +576,23 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 12,
       fontWeight: '700',
       color: colors.textSecondary,
+    },
+    aiDiscoverBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      height: 40,
+      paddingHorizontal: 11,
+      borderRadius: Radius.md,
+      backgroundColor: colors.primaryLight,
+      borderWidth: 1,
+      borderColor: colors.primary,
+    },
+    aiDiscoverText: {
+      fontSize: 12,
+      fontWeight: '800',
+      color: colors.primaryDark,
+      includeFontPadding: false,
     },
     presetSection: {
       marginBottom: Spacing.md,

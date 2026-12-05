@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
+import { AiMenuDiscoveryModal } from '@/src/components/AiMenuDiscoveryModal';
 import { Card } from '@/src/components/Card';
 import { getTotalFoodCount } from '@/src/db/database';
 import { AI_PROVIDER_PRESETS, hasConfiguredAIKey, resolveAIConfig } from '@/src/services/ai';
@@ -135,6 +136,7 @@ export default function ProfileScreen() {
   const [foodCount, setFoodCount] = useState(0);
   const [syncingPacks, setSyncingPacks] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [showAiDiscovery, setShowAiDiscovery] = useState(false);
 
   const loadFoodCount = useCallback(async () => {
     const count = await getTotalFoodCount();
@@ -367,13 +369,21 @@ export default function ProfileScreen() {
             icon="cloud-download-outline"
             iconColor={colors.primary}
             title="雲端食物庫熱更新"
-            subtitle={`本地已收錄 ${foodCount} 項 · 點擊檢查最新餐廳新品`}
+            subtitle={`本地已收錄 ${foodCount} 項 · 點擊同步最新香港餐廳分包`}
             onPress={handleSyncFoodPacks}
             rightNode={
               syncingPacks ? (
                 <ActivityIndicator size="small" color={colors.primary} />
               ) : undefined
             }
+            colors={colors}
+          />
+          <MenuRow
+            icon="search-circle-outline"
+            iconColor={colors.accent}
+            title="AI 聯網搜尋香港餐廳新品"
+            subtitle="按 SOP 即時搜尋近 2 個月限定新品並自動去重入庫"
+            onPress={() => setShowAiDiscovery(true)}
             isLast
             colors={colors}
           />
@@ -454,6 +464,14 @@ export default function ProfileScreen() {
           />
         </Card>
       </ScrollView>
+
+      <AiMenuDiscoveryModal
+        visible={showAiDiscovery}
+        onClose={() => setShowAiDiscovery(false)}
+        onImported={() => {
+          loadFoodCount();
+        }}
+      />
     </SafeAreaView>
   );
 }
