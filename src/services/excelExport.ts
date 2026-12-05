@@ -211,9 +211,18 @@ export async function pickAndImportExcelRecords(): Promise<{
   }
 
   const asset = picked.assets[0];
-  const file = new File(asset.uri);
-  const bytes = await file.bytes();
-  const workbook = XLSX.read(bytes, { type: 'array' });
+  let workbook: XLSX.WorkBook;
+  try {
+    // 優先使用 React Native 原生 fetch 讀取 content:// 與 cache file:// URI，繞過 FileSystem 路徑權限限制
+    const res = await fetch(asset.uri);
+    const arrayBuffer = await res.arrayBuffer();
+    workbook = XLSX.read(new Uint8Array(arrayBuffer), { type: 'array' });
+  } catch {
+    // 兜底：嘗試使用 base64 讀取
+    const legacyFs = await import('expo-file-system/legacy');
+    const b64 = await legacyFs.readAsStringAsync(asset.uri, { encoding: 'base64' });
+    workbook = XLSX.read(b64, { type: 'base64' });
+  }
 
   const input: ExcelImportInput = {
     foodLogs: [],
