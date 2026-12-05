@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-04T12:20:44.951Z",
+  "updated_at": "2026-12-05T08:45:00.000Z",
   "packs": [
     {
       "id": "pack_monthly_new",
       "name": "香港連鎖餐廳每月新品包",
-      "version": 1,
+      "version": 2,
       "file": "pack_monthly_new.json"
     },
     {
