@@ -24,7 +24,7 @@ import {
   pushCloudBackup,
   registerCloudAccount,
 } from '@/src/services/cloudSync';
-import { exportRecordsToExcel } from '@/src/services/excelExport';
+import { exportRecordsToExcel, pickAndImportExcelRecords } from '@/src/services/excelExport';
 import { calculateDailyTargets } from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
@@ -378,6 +378,28 @@ export default function ProfileSettingDetailScreen() {
       cloud_last_sync_at: null,
     });
     flashNotice('已登出雲端帳號（本機資料仍完整保留）');
+  };
+
+  const handleImportExcel = async () => {
+    try {
+      const result = await pickAndImportExcelRecords();
+      if (result.canceled || !result.summary) return;
+      await bootstrap();
+      const s = result.summary;
+      const parts = [
+        `飲食 ${s.importedFoods} 筆`,
+        `運動 ${s.importedWorkouts} 筆`,
+      ];
+      if (s.importedWeights > 0) parts.push(`體重 ${s.importedWeights} 筆`);
+      if (s.importedWaterDays > 0) parts.push(`飲水 ${s.importedWaterDays} 天`);
+      const dupHint = s.skippedDuplicates > 0 ? `（自動跳過 ${s.skippedDuplicates} 筆重複）` : '';
+      flashNotice(`✓ 已從 Excel 匯入：${parts.join('、')}${dupHint}`);
+    } catch (err) {
+      Alert.alert(
+        '匯入 Excel 失敗',
+        err instanceof Error ? err.message : '無法解析此 .xlsx 檔案，請確認格式正確。'
+      );
+    }
   };
 
   const handleExportBackup = async () => {
@@ -937,9 +959,9 @@ export default function ProfileSettingDetailScreen() {
         {section === 'backup' && (
           <>
             <Card style={styles.card}>
-              <Text style={styles.aboutSubheading}>匯出 Excel 試算表 (.xlsx)</Text>
+              <Text style={styles.aboutSubheading}>Excel 試算表雙向匯出與匯入 (.xlsx)</Text>
               <Text style={styles.aboutText}>
-                自動產生包含「每日彙總 / 飲食明細 / 運動明細 / 體重記錄」4 張工作表的標準 Excel 檔案，方便導入電腦或其他工具長期分析。
+                統一固定格式（含「飲食明細 / 運動明細 / 體重記錄 / 每日彙總」工作表）。你可匯出備份，換新版 APK 或新手機時直接選取同一份 .xlsx 檔案自動按日期與餐次匯入，並自動跳過重複記錄！
               </Text>
               <View style={[styles.chipRow, { marginTop: Spacing.md }]}>
                 <Pressable
@@ -961,6 +983,14 @@ export default function ProfileSettingDetailScreen() {
                   <Text style={styles.secondaryBtnText}>匯出全部 (.xlsx)</Text>
                 </Pressable>
               </View>
+
+              <Pressable
+                style={[styles.primaryBtn, { marginTop: Spacing.md, flexDirection: 'row', gap: 6 }]}
+                onPress={handleImportExcel}
+              >
+                <Ionicons name="document-attach-outline" size={17} color={colors.textInverse} />
+                <Text style={styles.primaryBtnText}>從 Excel (.xlsx) 匯入飲食與運動記錄</Text>
+              </Pressable>
             </Card>
 
             <Card style={styles.card}>
