@@ -21,6 +21,11 @@ import {
   toggleFoodPinned,
 } from '@/src/db/database';
 import { getLocalizedFoodName } from '@/src/i18n';
+import {
+  applyOrderModifiers,
+  getOrderModifierGroups,
+  OrderModifierGroup,
+} from '@/src/services/orderModifiers';
 import { scaleNutrition } from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
@@ -46,6 +51,7 @@ export default function FoodDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [unitMode, setUnitMode] = useState<UnitMode>('serving');
   const [quantityStr, setQuantityStr] = useState('1');
+  const [selectedModifierIds, setSelectedModifierIds] = useState<string[]>([]);
 
   // 内联编辑营养模式
   const [editing, setEditing] = useState(false);
@@ -87,10 +93,53 @@ export default function FoodDetailScreen() {
   }, [loadFood]);
 
   const parsedQty = Math.max(0.1, Number(quantityStr) || 0);
-  const preview = useMemo(() => {
+  const modifierGroups = useMemo(
+    () => (food ? getOrderModifierGroups(food) : []),
+    [food]
+  );
+
+  // 初始化單選組預設值（如「正常飯」「正常麵」「正常甜」）
+  useEffect(() => {
+    const defaults = modifierGroups
+      .filter((g) => g.selectionMode === 'single' && g.defaultOptionId)
+      .map((g) => g.defaultOptionId as string);
+    setSelectedModifierIds(defaults);
+  }, [modifierGroups]);
+
+  const basePreview = useMemo(() => {
     if (!food) return null;
     return scaleNutrition(food, parsedQty, unitMode);
   }, [food, parsedQty, unitMode]);
+
+  const adjusted = useMemo(() => {
+    if (!basePreview) return null;
+    return applyOrderModifiers(basePreview, modifierGroups, selectedModifierIds);
+  }, [basePreview, modifierGroups, selectedModifierIds]);
+
+  const preview = adjusted?.nutrition ?? basePreview;
+
+  const handleToggleModifier = (group: OrderModifierGroup, optionId: string) => {
+    hapticSelection();
+    setSelectedModifierIds((prev) => {
+      if (group.selectionMode === 'single') {
+        const groupIds = new Set(group.options.map((o) => o.id));
+        const filtered = prev.filter((id) => !groupIds.has(id));
+        return [...filtered, optionId];
+      }
+      if (prev.includes(optionId)) {
+        return prev.filter((id) => id !== optionId);
+      }
+      return [...prev, optionId];
+    });
+  };
+
+  const handleResetModifiers = () => {
+    hapticSelection();
+    const defaults = modifierGroups
+      .filter((g) => g.selectionMode === 'single' && g.defaultOptionId)
+      .map((g) => g.defaultOptionId as string);
+    setSelectedModifierIds(defaults);
+  };
 
   const handleStepQty = (delta: number) => {
     const step = unitMode === 'serving' ? 0.5 : 25;
@@ -156,13 +205,21 @@ export default function FoodDetailScreen() {
   };
 
   const handleConfirmLog = async () => {
-    if (!food || parsedQty <= 0) return;
+    if (!food || !preview || parsedQty <= 0) return;
+    const hasModifiers = (adjusted?.activeLabels.length ?? 0) > 0;
     await logFoodItem({
       food,
       mealType: selectedMealType,
       quantity: parsedQty,
       unitMode,
+      ...(hasModifiers
+        ? {
+            customNutrition: preview,
+            customNameSuffix: adjusted?.activeLabels.join('・'),
+          }
+        : {}),
     });
+    hapticSuccess();
     router.back();
   };
 
@@ -366,7 +423,39 @@ export default function FoodDetailScreen() {
             {/* 4+3 完整营养 6 格大卡 */}
             <Card style={styles.sectionCard}>
               <View style={styles.kcalHeader}>
-                <Text style={styles.kcalLabel}>預計攝取</Text>
+                <View>
+                  <Text style={styles.kcalLabel}>預計攝取</Text>
+                  {adjusted && adjusted.activeLabels.length > 0 && (
+                    <View
+                      style={[
+                        styles.deltaPill,
+                        adjusted.deltaCalories > 0 && styles.deltaPillPlus,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.deltaPillText,
+                          adjusted.deltaCalories > 0 && styles.deltaPillTextPlus,
+                        ]}
+                      >
+                        {adjusted.deltaCalories < 0
+                          ? `已省 ${Math.abs(adjusted.deltaCalories)} kcal`
+                          : adjusted.deltaCalories > 0
+                          ? `+${adjusted.deltaCalories} kcal`
+                          : '已套用客製'}
+                        {adjusted.deltaCarbs !== 0
+                          ? ` · ${adjusted.deltaCarbs > 0 ? '+' : ''}${adjusted.deltaCarbs}g 碳水`
+                          : ''}
+                        {adjusted.deltaProtein >= 4
+                          ? ` · +${adjusted.deltaProtein}g 蛋白`
+                          : ''}
+                        {adjusted.deltaSodium <= -100
+                          ? ` · ${adjusted.deltaSodium}mg 鈉`
+                          : ''}
+                      </Text>
+                    </View>
+                  )}
+                </View>
                 <View style={styles.kcalValueWrap}>
                   <Text style={styles.kcalValue}>{preview.calories}</Text>
                   <Text style={styles.kcalUnit}>kcal</Text>
@@ -407,6 +496,52 @@ export default function FoodDetailScreen() {
                 </View>
               </View>
             </Card>
+
+            {/* 港式手機點餐客製化試算卡片（少飯 / 走汁 / 走皮 / 唔飲湯 / 少甜等） */}
+            {modifierGroups.length > 0 && (
+              <Card style={styles.sectionCard}>
+                <View style={styles.modHeaderRow}>
+                  <View style={styles.modTitleWrap}>
+                    <Ionicons name="options-outline" size={16} color={colors.primary} />
+                    <Text style={styles.modTitle}>港式點餐客製（即時試算）</Text>
+                  </View>
+                  {adjusted && adjusted.activeLabels.length > 0 && (
+                    <Pressable onPress={handleResetModifiers} hitSlop={8}>
+                      <Text style={styles.modResetText}>重置</Text>
+                    </Pressable>
+                  )}
+                </View>
+
+                {modifierGroups.map((group) => (
+                  <View key={group.id} style={styles.modGroup}>
+                    <Text style={styles.modGroupTitle}>{group.title}</Text>
+                    <View style={styles.modChipWrap}>
+                      {group.options.map((opt) => {
+                        const active = selectedModifierIds.includes(opt.id);
+                        return (
+                          <Pressable
+                            key={opt.id}
+                            style={[styles.modChip, active && styles.modChipActive]}
+                            onPress={() => handleToggleModifier(group, opt.id)}
+                          >
+                            <Text style={[styles.modChipLabel, active && styles.modChipLabelActive]}>
+                              {opt.label}
+                            </Text>
+                            {opt.hint && (
+                              <Text
+                                style={[styles.modChipHint, active && styles.modChipHintActive]}
+                              >
+                                {opt.hint}
+                              </Text>
+                            )}
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ))}
+              </Card>
+            )}
 
             {/* 份量与餐次选择 */}
             <Card style={styles.sectionCard}>
@@ -504,8 +639,11 @@ export default function FoodDetailScreen() {
       {!editing && (
         <View style={styles.footerBar}>
           <Pressable style={styles.confirmBtn} onPress={handleConfirmLog}>
-            <Text style={styles.confirmBtnText}>
+            <Text style={styles.confirmBtnText} numberOfLines={1}>
               記錄到 {t(`meals.${selectedMealType}`)} · {preview.calories} kcal
+              {adjusted && adjusted.activeLabels.length > 0
+                ? `（${adjusted.activeLabels.join('・')}）`
+                : ''}
             </Text>
           </Pressable>
         </View>
@@ -806,5 +944,94 @@ const createStyles = (colors: ThemeColors) =>
     },
     quickQtyTextActive: {
       color: colors.primaryDark,
+    },
+    deltaPill: {
+      marginTop: 5,
+      alignSelf: 'flex-start',
+      backgroundColor: colors.primaryLight,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: Radius.full,
+    },
+    deltaPillPlus: {
+      backgroundColor: colors.accentLight,
+    },
+    deltaPillText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.primaryDark,
+      fontVariant: ['tabular-nums'],
+    },
+    deltaPillTextPlus: {
+      color: colors.accent,
+    },
+    modHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: Spacing.sm,
+    },
+    modTitleWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    modTitle: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.textPrimary,
+    },
+    modResetText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.primary,
+    },
+    modGroup: {
+      marginTop: 8,
+    },
+    modGroupTitle: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textSecondary,
+      marginBottom: 8,
+    },
+    modChipWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    modChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 11,
+      paddingVertical: 8,
+      borderRadius: Radius.full,
+      backgroundColor: colors.surfaceMuted,
+      borderWidth: 1,
+      borderColor: 'transparent',
+    },
+    modChipActive: {
+      backgroundColor: colors.primaryLight,
+      borderColor: colors.primary,
+    },
+    modChipLabel: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textPrimary,
+      includeFontPadding: false,
+    },
+    modChipLabelActive: {
+      color: colors.primaryDark,
+    },
+    modChipHint: {
+      fontSize: 10,
+      fontWeight: '600',
+      color: colors.textMuted,
+      fontVariant: ['tabular-nums'],
+      includeFontPadding: false,
+    },
+    modChipHintActive: {
+      color: colors.primary,
     },
   });
