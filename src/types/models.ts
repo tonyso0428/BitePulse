@@ -70,6 +70,10 @@ export interface UserProfile {
   ai_base_url: string | null;
   ai_model: string | null;
   has_onboarded: number; // 0 | 1
+  cloud_sync_url: string | null;
+  cloud_username: string | null;
+  cloud_auth_token: string | null;
+  cloud_last_sync_at: string | null;
   updated_at: string;
 }
 
