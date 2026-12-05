@@ -762,6 +762,70 @@ export async function getTotalFoodCount(): Promise<number> {
   return row?.count ?? 0;
 }
 
+export async function getFoodNamesByBrand(brand: string): Promise<Array<{ name_tc: string; name_sc: string; calories: number }>> {
+  const db = await getDatabase();
+  return db.getAllAsync<{ name_tc: string; name_sc: string; calories: number }>(
+    'SELECT name_tc, name_sc, calories FROM foods WHERE brand_or_chain = ? AND is_one_off = 0',
+    [brand]
+  );
+}
+
+export async function importDiscoveredMenuItems(items: DataPackFoodInput[]): Promise<number> {
+  if (items.length === 0) return 0;
+  const db = await getDatabase();
+  const now = new Date().toISOString();
+  let inserted = 0;
+
+  await db.withTransactionAsync(async () => {
+    for (const item of items) {
+      const searchKey = buildFoodSearchKey([
+        item.name_tc,
+        item.name_sc,
+        item.name_en,
+        item.brand_or_chain ?? null,
+        item.category,
+      ]);
+
+      const res = await db.runAsync(
+        `INSERT OR IGNORE INTO foods (
+          id, name_tc, name_sc, name_en, search_key, brand_or_chain, category,
+          custom_group, barcode, serving_label, serving_grams,
+          calories, protein, carbs, fat, fiber, sodium, sugar,
+          is_pinned, is_one_off, use_count, source, confidence_tier, source_ref, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 'ai_estimate', ?, ?, ?, ?)`,
+        [
+          item.id,
+          item.name_tc,
+          item.name_sc,
+          item.name_en,
+          searchKey,
+          item.brand_or_chain ?? null,
+          item.category,
+          item.serving_label,
+          item.serving_grams,
+          item.calories,
+          item.protein,
+          item.carbs,
+          item.fat,
+          item.fiber,
+          item.sodium,
+          item.sugar,
+          item.confidence_tier ?? 'L3',
+          item.source_ref ?? 'AI 聯網新品巡檢',
+          now,
+          now,
+        ]
+      );
+      if (res.changes > 0) inserted += 1;
+    }
+  });
+
+  if (inserted > 0) {
+    await rebuildFoodsFts(db);
+  }
+  return inserted;
+}
+
 export async function importFoodPack(
   packId: string,
   version: number,
