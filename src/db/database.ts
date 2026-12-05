@@ -1542,3 +1542,150 @@ export async function getCheckedInDatesInRange(
   );
   return rows.map((r) => r.log_date);
 }
+
+export interface ExcelImportInput {
+  foodLogs: Array<Omit<FoodLog, 'id' | 'created_at'>>;
+  workoutLogs: Array<Omit<WorkoutLog, 'id' | 'created_at'>>;
+  weightLogs: Array<Omit<WeightLog, 'id' | 'created_at'>>;
+  waterDays: Array<{ log_date: string; amount_ml: number }>;
+}
+
+export interface ExcelImportSummary {
+  importedFoods: number;
+  importedWorkouts: number;
+  importedWeights: number;
+  importedWaterDays: number;
+  skippedDuplicates: number;
+}
+
+export async function importExcelRecords(
+  input: ExcelImportInput
+): Promise<ExcelImportSummary> {
+  const db = await getDatabase();
+  const now = new Date().toISOString();
+
+  let importedFoods = 0;
+  let importedWorkouts = 0;
+  let importedWeights = 0;
+  let importedWaterDays = 0;
+  let skippedDuplicates = 0;
+
+  await db.withTransactionAsync(async () => {
+    for (const item of input.foodLogs) {
+      const dup = await db.getFirstAsync<{ id: string }>(
+        `SELECT id FROM food_logs
+         WHERE log_date = ? AND meal_type = ? AND food_name_snapshot = ? AND ABS(calories - ?) < 1
+         LIMIT 1`,
+        [item.log_date, item.meal_type, item.food_name_snapshot, item.calories]
+      );
+      if (dup) {
+        skippedDuplicates += 1;
+        continue;
+      }
+
+      const id = `flog-xls-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      await db.runAsync(
+        `INSERT INTO food_logs (
+          id, log_date, meal_type, food_id, food_name_snapshot, brand_snapshot,
+          quantity, unit_mode, serving_label, serving_grams,
+          calories, protein, carbs, fat, fiber, sodium, sugar, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          item.log_date,
+          item.meal_type,
+          item.food_id,
+          item.food_name_snapshot,
+          item.brand_snapshot,
+          item.quantity,
+          item.unit_mode,
+          item.serving_label,
+          item.serving_grams,
+          item.calories,
+          item.protein,
+          item.carbs,
+          item.fat,
+          item.fiber,
+          item.sodium,
+          item.sugar,
+          now,
+        ]
+      );
+      importedFoods += 1;
+    }
+
+    for (const w of input.workoutLogs) {
+      const dup = await db.getFirstAsync<{ id: string }>(
+        `SELECT id FROM workout_logs
+         WHERE log_date = ? AND name = ? AND ABS(calories_burned - ?) < 1
+         LIMIT 1`,
+        [w.log_date, w.name, w.calories_burned]
+      );
+      if (dup) {
+        skippedDuplicates += 1;
+        continue;
+      }
+
+      const id = `wlog-xls-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      await db.runAsync(
+        `INSERT INTO workout_logs (
+          id, log_date, name, mode, duration_min, calories_burned, source, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          w.log_date,
+          w.name,
+          w.mode,
+          w.duration_min,
+          w.calories_burned,
+          w.source,
+          now,
+        ]
+      );
+      importedWorkouts += 1;
+    }
+
+    for (const wt of input.weightLogs) {
+      const dup = await db.getFirstAsync<{ id: string }>(
+        `SELECT id FROM weight_logs WHERE log_date = ? AND ABS(weight_kg - ?) < 0.05 LIMIT 1`,
+        [wt.log_date, wt.weight_kg]
+      );
+      if (dup) {
+        skippedDuplicates += 1;
+        continue;
+      }
+
+      const id = `wt-xls-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      await db.runAsync(
+        `INSERT INTO weight_logs (id, log_date, weight_kg, body_fat_pct, note, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [id, wt.log_date, wt.weight_kg, wt.body_fat_pct, wt.note, now]
+      );
+      importedWeights += 1;
+    }
+
+    for (const wd of input.waterDays) {
+      if (!Number.isFinite(wd.amount_ml) || wd.amount_ml <= 0) continue;
+      const existing = await db.getFirstAsync<{ total: number | null }>(
+        'SELECT SUM(amount_ml) as total FROM water_logs WHERE log_date = ?',
+        [wd.log_date]
+      );
+      if ((existing?.total ?? 0) > 0) continue;
+
+      const id = `water-xls-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      await db.runAsync(
+        'INSERT INTO water_logs (id, log_date, amount_ml, created_at) VALUES (?, ?, ?, ?)',
+        [id, wd.log_date, Math.round(wd.amount_ml), now]
+      );
+      importedWaterDays += 1;
+    }
+  });
+
+  return {
+    importedFoods,
+    importedWorkouts,
+    importedWeights,
+    importedWaterDays,
+    skippedDuplicates,
+  };
+}
