@@ -1,38 +1,31 @@
-# BitePulse 免費 Cloudflare Worker AI 中轉代理
+# BitePulse 免費 Cloudflare Worker（雲端資料庫同步 + AI 邀請碼中轉）
 
-讓身邊親友**無需註冊阿里雲或設定 API Key**，只需填入你的中轉網址與專屬邀請碼即可使用 AI 拍照識餐、營養標籤 OCR 與週期建議，並自動限制每人每日使用次數。
+同一個免費 Cloudflare Worker 同時支援兩大能力（香港邊緣節點極速直連）：
+1. **雲端帳號與自動資料同步（Cloudflare D1）**：每個帳號各自獨立雲端空間（PBKDF2 加鹽雜湊密碼），換手機或重裝新版 APK 登入即 3 秒還原全部飲食、運動、體重、飲水、打卡與自訂食物。
+2. **親友免費 AI 中轉代理**：百煉 API Key 安全存於 Worker Secret，親友憑邀請碼限額使用。
 
 ## 5 分鐘免費部署步驟
 
-1. **登入 Cloudflare**（免費方案每日提供 100,000 次請求，親友團綽綽有餘）：
+1. **建立 Cloudflare D1 雲端資料庫**：
    ```bash
    cd cloudflare-worker
-   npx wrangler login
+   npx wrangler d1 create bitepulse-sync
    ```
+   將輸出的 `database_id` 貼進 `wrangler.jsonc` 中的 `d1_databases` 區塊並取消註解。
 
-2. **（可選，推薦）建立 KV 命名空間以精準持久計算每日額度**：
+2. **初始化遠端資料表**：
    ```bash
-   npx wrangler kv namespace create QUOTA_KV
+   npx wrangler d1 execute bitepulse-sync --remote --file=./schema.sql
    ```
-   將輸出的 `id` 貼到 `wrangler.jsonc` 中的 `kv_namespaces` 區塊並取消註解。
 
-3. **設定安全密鑰（不會進 Git，也不會暴露在 App 內）**：
+3. **（可選）設定 AI 邀請碼中轉密鑰**：
    ```bash
    npx wrangler secret put DASHSCOPE_API_KEY
-   # 貼上你的阿里雲百煉 API Key
-
    npx wrangler secret put INVITE_CODES
-   # 輸入給朋友們的邀請碼，逗號分隔，例如：TONY2026,ALEX88,AMY66
    ```
 
-4. **一鍵部署**：
+4. **一鍵部署上線**：
    ```bash
    npx wrangler deploy
    ```
-   部署完成後會獲得一個網址，例如：`https://bitepulse-ai-proxy.<你的子網域>.workers.dev`。
-
-5. **分享給朋友**：
-   把下面這段「一鍵導入碼」發到微信 / WhatsApp，朋友在 BitePulse **個人 → AI 引擎設定 → 親友邀請碼模式** 貼上即可立刻使用：
-   ```
-   BITEPULSE-INVITE|https://bitepulse-ai-proxy.<你的子網域>.workers.dev/v1|ALEX88
-   ```
+   部署後獲得網址（例如 `https://bitepulse-ai-proxy.<你的子網域>.workers.dev`），填入 BitePulse App **個人 → 雲端帳號與同步** 即可註冊登入並開啟自動雲端備份！

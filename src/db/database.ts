@@ -208,6 +208,18 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
       `UPDATE user_profile SET has_onboarded = 1 WHERE id = 1 AND EXISTS (SELECT 1 FROM food_logs LIMIT 1)`
     );
   }
+  if (!profileCols.some((c) => c.name === 'cloud_sync_url')) {
+    await db.execAsync(`ALTER TABLE user_profile ADD COLUMN cloud_sync_url TEXT`);
+  }
+  if (!profileCols.some((c) => c.name === 'cloud_username')) {
+    await db.execAsync(`ALTER TABLE user_profile ADD COLUMN cloud_username TEXT`);
+  }
+  if (!profileCols.some((c) => c.name === 'cloud_auth_token')) {
+    await db.execAsync(`ALTER TABLE user_profile ADD COLUMN cloud_auth_token TEXT`);
+  }
+  if (!profileCols.some((c) => c.name === 'cloud_last_sync_at')) {
+    await db.execAsync(`ALTER TABLE user_profile ADD COLUMN cloud_last_sync_at TEXT`);
+  }
 
   // 将旧默认模型 qwen-vl-max 平滑升级为 qwen3.8-flash
   await db.runAsync(
@@ -397,7 +409,8 @@ export async function updateUserProfile(
       activity_level = ?, goal_type = ?, workout_calorie_ratio = ?,
       daily_water_goal_ml = ?, language = ?, theme_mode = ?, gemini_api_key = ?,
       ai_provider = ?, ai_api_key = ?, ai_base_url = ?, ai_model = ?,
-      has_onboarded = ?, updated_at = ?
+      has_onboarded = ?, cloud_sync_url = ?, cloud_username = ?,
+      cloud_auth_token = ?, cloud_last_sync_at = ?, updated_at = ?
     WHERE id = 1`,
     [
       merged.nickname || 'BitePulse 用戶',
@@ -419,6 +432,10 @@ export async function updateUserProfile(
       merged.ai_base_url ?? null,
       merged.ai_model ?? null,
       merged.has_onboarded ?? 1,
+      merged.cloud_sync_url ?? null,
+      merged.cloud_username ?? null,
+      merged.cloud_auth_token ?? null,
+      merged.cloud_last_sync_at ?? null,
       merged.updated_at,
     ]
   );
@@ -1018,7 +1035,10 @@ export async function exportAllDataAsJson(): Promise<string> {
   const [profile, foods, foodLogs, workoutLogs, weightLogs, waterLogs, mealPresets] =
     await Promise.all([
       db.getFirstAsync<UserProfile>('SELECT * FROM user_profile WHERE id = 1'),
-      db.getAllAsync<FoodItem>("SELECT * FROM foods WHERE source != 'seed_hk'"),
+      // 僅備份用戶自訂/OCR/AI 估算與已收藏項目，排除萬級內置分包，讓雲端同步輕量秒傳
+      db.getAllAsync<FoodItem>(
+        "SELECT * FROM foods WHERE source IN ('custom', 'ai_estimate', 'ocr', 'open_food_facts') OR is_pinned = 1"
+      ),
       db.getAllAsync<FoodLog>('SELECT * FROM food_logs ORDER BY log_date ASC'),
       db.getAllAsync<WorkoutLog>('SELECT * FROM workout_logs ORDER BY log_date ASC'),
       db.getAllAsync<WeightLog>('SELECT * FROM weight_logs ORDER BY log_date ASC'),
@@ -1029,9 +1049,9 @@ export async function exportAllDataAsJson(): Promise<string> {
   const payload: BackupPayload = {
     schema_version: 1,
     exported_at: new Date().toISOString(),
-    // 导出备份时脱敏，不把 API Key 写入明文备份
+    // 导出备份时脱敏，不把 API Key 與雲端 Session Token 写入明文备份
     user_profile: profile
-      ? { ...profile, gemini_api_key: null, ai_api_key: null }
+      ? { ...profile, gemini_api_key: null, ai_api_key: null, cloud_auth_token: null }
       : null,
     foods,
     food_logs: foodLogs,
@@ -1062,12 +1082,14 @@ export async function importAllDataFromJson(jsonText: string): Promise<{
       const p = parsed.user_profile;
       await db.runAsync(
         `UPDATE user_profile SET
-          height_cm = ?, birth_year = ?, sex = ?,
+          nickname = ?, height_cm = ?, birth_year = ?, sex = ?,
           current_weight_kg = ?, target_weight_kg = ?, body_fat_pct = ?,
           activity_level = ?, goal_type = ?, workout_calorie_ratio = ?,
-          daily_water_goal_ml = ?, language = ?, theme_mode = ?, updated_at = ?
+          daily_water_goal_ml = ?, language = ?, theme_mode = ?,
+          has_onboarded = 1, updated_at = ?
         WHERE id = 1`,
         [
+          p.nickname || 'BitePulse 用戶',
           p.height_cm,
           p.birth_year,
           p.sex,

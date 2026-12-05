@@ -14,7 +14,15 @@
     "DEFAULT_MODEL": "qwen3.8-flash",
     "DAILY_LIMIT": "15"
   }
-  // 如需跨節點精準持久化每日限額，建立 KV 後取消下方註解並填入 id：
+  // 1. 啟用雲端資料庫同步（Cloudflare D1）：執行 `npx wrangler d1 create bitepulse-sync` 後填入 database_id 並取消註解：
+  // "d1_databases": [
+  //   {
+  //     "binding": "SYNC_DB",
+  //     "database_name": "bitepulse-sync",
+  //     "database_id": "YOUR_D1_DATABASE_ID"
+  //   }
+  // ],
+  // 2. （可選）啟用 AI 邀請碼跨節點精準限額 KV：
   // "kv_namespaces": [
   //   { "binding": "QUOTA_KV", "id": "YOUR_KV_NAMESPACE_ID" }
   // ]

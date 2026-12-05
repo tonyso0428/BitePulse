@@ -130,8 +130,21 @@ export default function OnboardingScreen() {
             <View style={styles.stepWrap}>
               <Text style={styles.title}>歡迎使用 BitePulse</Text>
               <Text style={styles.subtitle}>
-                只需 30 秒設定你的基本資料，我們會自動為你計算精準的每日熱量與 4+3 營養配額。所有資料 100% 儲存在你的手機本地。
+                只需 30 秒設定你的基本資料，我們會自動為你計算精準的每日熱量與 4+3 營養配額。所有資料 100% 儲存在你的手機本地，亦支援登入雲端自動同步。
               </Text>
+
+              <Pressable
+                style={styles.cloudRestoreLink}
+                onPress={() => {
+                  hapticLight();
+                  router.push({ pathname: '/profile-setting', params: { section: 'cloud' } });
+                }}
+              >
+                <Ionicons name="cloud-download-outline" size={16} color={colors.primary} />
+                <Text style={styles.cloudRestoreText}>
+                  換機或重裝？點此登入雲端帳號一鍵還原資料
+                </Text>
+              </Pressable>
 
               <Card style={styles.card}>
                 <Text style={styles.fieldLabel}>你的稱呼 / 暱稱</Text>
@@ -400,6 +413,21 @@ const createStyles = (colors: ThemeColors) =>
       lineHeight: 20,
       color: colors.textSecondary,
       marginBottom: 8,
+    },
+    cloudRestoreLink: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.primaryLight,
+      borderRadius: Radius.md,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      marginBottom: 4,
+    },
+    cloudRestoreText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.primaryDark,
     },
     card: {
       gap: 10,

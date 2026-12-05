@@ -399,10 +399,24 @@ export default function ProfileScreen() {
             colors={colors}
           />
           <MenuRow
+            icon="cloud-upload-outline"
+            iconColor={colors.primary}
+            title="雲端帳號與自動同步"
+            subtitle={
+              profile.cloud_auth_token && profile.cloud_username
+                ? `已登入 @${profile.cloud_username} · 換機自動備份已啟用`
+                : '未登入 · 啟用 Cloudflare D1 換機不遺失資料'
+            }
+            onPress={() =>
+              router.push({ pathname: '/profile-setting', params: { section: 'cloud' } })
+            }
+            colors={colors}
+          />
+          <MenuRow
             icon="save-outline"
             iconColor={colors.primaryDark}
-            title="本地備份與還原"
-            subtitle="JSON 一鍵匯出與覆蓋還原"
+            title="本地備份與 Excel 匯出"
+            subtitle="JSON 備份還原 / 多工作表 .xlsx 匯出"
             onPress={() =>
               router.push({ pathname: '/profile-setting', params: { section: 'backup' } })
             }

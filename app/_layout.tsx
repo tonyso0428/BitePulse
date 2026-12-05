@@ -47,11 +47,12 @@ export default function RootLayout() {
       });
   }, [isReady]);
 
-  // 首次安裝的新用戶自動進入 3 步新手引導
+  // 首次安裝的新用戶自動進入 3 步新手引導（允許跳轉雲端登入還原頁）
   useEffect(() => {
     if (!isReady || !profile) return;
-    const inOnboarding = segments[0] === 'onboarding';
-    if (profile.has_onboarded === 0 && !inOnboarding) {
+    const allowedBeforeOnboard =
+      segments[0] === 'onboarding' || segments[0] === 'profile-setting';
+    if (profile.has_onboarded === 0 && !allowedBeforeOnboard) {
       router.replace('/onboarding');
     }
   }, [isReady, profile, segments, router]);

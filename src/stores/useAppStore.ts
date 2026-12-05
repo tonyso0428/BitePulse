@@ -21,6 +21,7 @@ import {
   updateFoodLogQuantity,
   updateUserProfile,
 } from '@/src/db/database';
+import { scheduleAutoCloudSync } from '@/src/services/cloudSync';
 import { scaleNutrition } from '@/src/services/tdee';
 import {
   AppLanguage,
@@ -170,16 +171,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
 
     await get().refreshDayData(targetDate);
+    scheduleAutoCloudSync(get().profile, (updatedAt) => {
+      const cur = get().profile;
+      if (cur) set({ profile: { ...cur, cloud_last_sync_at: updatedAt } });
+    });
   },
 
   removeFoodLog: async (id: string) => {
     await deleteFoodLog(id);
     await get().refreshDayData();
+    scheduleAutoCloudSync(get().profile);
   },
 
   editFoodLogQuantity: async (id: string, newQuantity: number) => {
     await updateFoodLogQuantity(id, newQuantity);
     await get().refreshDayData();
+    scheduleAutoCloudSync(get().profile);
   },
 
   logWorkout: async ({ name, mode, durationMin, caloriesBurned }) => {
@@ -193,11 +200,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       source: 'manual',
     });
     await get().refreshDayData(targetDate);
+    scheduleAutoCloudSync(get().profile);
   },
 
   removeWorkoutLog: async (id: string) => {
     await deleteWorkoutLog(id);
     await get().refreshDayData();
+    scheduleAutoCloudSync(get().profile);
   },
 
   logWeight: async (weightKg: number, bodyFatPct = null, note = null) => {
@@ -210,12 +219,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     const [profile, weightLogs] = await Promise.all([getUserProfile(), getWeightLogs(60)]);
     set({ profile, weightLogs });
+    scheduleAutoCloudSync(profile);
   },
 
   addWater: async (deltaMl: number) => {
     const targetDate = get().selectedDate;
     const updatedTotal = await addWaterLog(targetDate, deltaMl);
     set({ waterTotalMl: updatedTotal });
+    scheduleAutoCloudSync(get().profile);
   },
 
   copyYesterdayMeal: async (mealType: MealType) => {
