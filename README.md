@@ -71,6 +71,8 @@ npx expo start
 - [中期階段復盤與運行體檢報告（Middle-Step Report）](docs/middle-step-report.md)
 - [6,400+ 全量食物與香港連鎖餐廳資料庫建設計劃](docs/full-food-database-plan.md)
 - [UI/UX 2.0 全面改良設計規劃報告](docs/ui-ux-v2-plan.md)
+- [AI 香港連鎖新品發掘與營養推敲標準手冊（AI SOP）](docs/ai-nutrition-discovery-sop.md)
+- [App 內一鍵 AI 自動搜新品更新系統規劃](docs/in-app-ai-menu-updater-plan.md)
 
 ---
 
