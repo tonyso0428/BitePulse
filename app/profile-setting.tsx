@@ -115,12 +115,12 @@ export default function ProfileSettingDetailScreen() {
   const [inviteBundleText, setInviteBundleText] = useState('');
   const [showKeyText, setShowKeyText] = useState(false);
 
-  // Cloud Sync states
+  // Cloud Sync states（預設填入已上線的 BitePulse 官方雲端 Worker 網址，免手動輸入）
   const [cloudUrl, setCloudUrl] = useState(
     profile?.cloud_sync_url ??
       (profile?.ai_provider === 'invite_proxy' && profile?.ai_base_url
         ? normalizeCloudSyncUrl(profile.ai_base_url)
-        : '')
+        : 'https://bitepulse-ai-proxy.bitepulse-tony.workers.dev')
   );
   const [cloudUsernameInput, setCloudUsernameInput] = useState(profile?.cloud_username ?? '');
   const [cloudPasswordInput, setCloudPasswordInput] = useState('');
