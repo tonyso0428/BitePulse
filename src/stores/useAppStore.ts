@@ -30,6 +30,7 @@ import {
   FoodLog,
   MealPreset,
   MealType,
+  NutritionFacts,
   ThemeMode,
   UnitMode,
   UserProfile,
@@ -63,6 +64,8 @@ interface AppState {
     mealType?: MealType;
     quantity?: number;
     unitMode?: UnitMode;
+    customNutrition?: NutritionFacts;
+    customNameSuffix?: string;
   }) => Promise<void>;
   removeFoodLog: (id: string) => Promise<void>;
   editFoodLogQuantity: (id: string, newQuantity: number) => Promise<void>;
@@ -150,24 +153,33 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ foodLogs, workoutLogs, waterTotalMl, checkInStats });
   },
 
-  logFoodItem: async ({ food, mealType, quantity = 1, unitMode = 'serving' }) => {
+  logFoodItem: async ({
+    food,
+    mealType,
+    quantity = 1,
+    unitMode = 'serving',
+    customNutrition,
+    customNameSuffix,
+  }) => {
     const state = get();
     const targetDate = state.selectedDate;
     const targetMeal = mealType ?? state.selectedMealType;
     const lang = state.profile?.language ?? 'zh-HK';
-    const scaled = scaleNutrition(food, quantity, unitMode);
+    const finalNutrition = customNutrition ?? scaleNutrition(food, quantity, unitMode);
+    const baseName = getLocalizedFoodName(food, lang);
+    const snapshotName = customNameSuffix ? `${baseName}（${customNameSuffix}）` : baseName;
 
     await addFoodLog({
       log_date: targetDate,
       meal_type: targetMeal,
       food_id: food.id,
-      food_name_snapshot: getLocalizedFoodName(food, lang),
+      food_name_snapshot: snapshotName,
       brand_snapshot: food.brand_or_chain,
       quantity,
       unit_mode: unitMode,
       serving_label: food.serving_label,
       serving_grams: food.serving_grams,
-      ...scaled,
+      ...finalNutrition,
     });
 
     await get().refreshDayData(targetDate);
