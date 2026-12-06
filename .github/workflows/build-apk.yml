@@ -4,13 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: '可選：填寫版本號（如 v0.2.0）自動發佈 GitHub Release，App 內即可直接檢測並下載更新'
+        description: '可選：填寫版本號（如 v0.2.3）自動發佈 GitHub Release，App 內即可直接檢測並下載更新'
         required: false
         default: ''
       release_notes:
         description: '可選：本次更新說明'
         required: false
         default: '優化體驗與修復已知問題'
+      architectures:
+        description: '目標 CPU 架構（預設 arm64-v8a 適用所有現代 Android 手機，編譯提速 3-4 倍且 APK 減半）'
+        required: false
+        default: 'arm64-v8a'
 
 permissions:
   contents: write
@@ -18,7 +22,7 @@ permissions:
 jobs:
   build-android-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -42,6 +46,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Sync app.json version from release_tag
+        if: ${{ inputs.release_tag != '' }}
+        run: |
+          VER=$(echo "${{ inputs.release_tag }}" | sed 's/^v//i')
+          node -e "const fs=require('fs'); const p=JSON.parse(fs.readFileSync('app.json','utf8')); p.expo.version=process.argv[1]; fs.writeFileSync('app.json', JSON.stringify(p, null, 2)+'\n');" "$VER"
+          echo "Synced app.json version to $VER"
+
       - name: Expo Prebuild (Android)
         env:
           NODE_OPTIONS: --max-old-space-size=4096
@@ -54,7 +65,11 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease
+          ./gradlew assembleRelease \
+            -PreactNativeArchitectures="${{ inputs.architectures || 'arm64-v8a' }}" \
+            --build-cache \
+            --parallel \
+            --no-daemon
 
       - name: Upload BitePulse APK
         uses: actions/upload-artifact@v4
