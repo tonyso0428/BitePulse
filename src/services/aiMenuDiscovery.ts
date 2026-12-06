@@ -36,6 +36,7 @@ const AI_SOP_RULES = `
    - Tier 1（麥當勞/Subway/Starbucks/便利店）：優先引用香港官網營養表，若為走醬/雙層/加醬變體則用「官方基準 ± 增量配料」精準加減（標 L1 或 L2）。
    - Tier 2（KFC/大家樂/大快活/美心/譚仔/壽司郎/吉野家）：先對照香港營養師專欄卡路里，再依烹調方式（油炸/焗烤/清湯/濃汁焗飯）反推 7 項營養（標 L2）。
    - Tier 3（剛上市數日新品）：用「基底碳水 + 主蛋白 + 芝士配料 + 醬汁糖漿」四層食材拆解相加（標 L3）。
+   - 【無官方數據時採減脂保守偏高原則】：對於 Tier 2 / Tier 3 推算菜品，若熱量存在合理區間（如 600–750 kcal），請取偏高約 85 分位數值（如 ~730 kcal），充分計入烹調油與醬汁，切勿樂觀低估；蛋白質維持客觀寫實。
 4. 【Atwater 能量守恆強制自檢】：必須滿足 |protein*4 + carbs*4 + fat*9 - calories| <= 15%，且 sugar <= carbs、fiber <= carbs。
 5. 【輸出格式】：只輸出純 JSON 陣列（3–8 款最具代表性的單品），不要任何 Markdown 代碼塊或解說文字。每筆欄位：
    name_tc, name_sc, name_en, category, serving_label, serving_grams, calories, protein, carbs, fat, fiber, sodium, sugar, confidence_tier ("L1"|"L2"|"L3"), source_ref ("YYYY-MM 活動名 (來源)")

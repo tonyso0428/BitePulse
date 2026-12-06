@@ -15,7 +15,15 @@ export interface AppUpdateInfo {
 }
 
 export function getCurrentAppVersion(): string {
-  return Constants.expoConfig?.version ?? '0.2.0';
+  const configVer = Constants.expoConfig?.version?.trim() || '0.2.3';
+  const isExpoGo =
+    Constants.appOwnership === 'expo' || Constants.executionEnvironment === 'storeClient';
+  const nativeVer = !isExpoGo ? Constants.nativeAppVersion?.trim() : undefined;
+
+  if (nativeVer && /^\d+\.\d+/.test(nativeVer) && isNewerVersion(nativeVer, configVer)) {
+    return nativeVer;
+  }
+  return configVer;
 }
 
 function parseSemver(ver: string): [number, number, number] {

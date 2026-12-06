@@ -1,6 +1,8 @@
 import Constants from 'expo-constants';
 import { Platform, TurboModuleRegistry } from 'react-native';
 
+export const HEALTH_AUTO_SYNC_INTERVAL_MS = 3 * 60 * 60 * 1000; // 每 3 小時自動靜默同步一次
+
 export interface HealthSyncResult {
   supported: boolean;
   stepsToday: number;
@@ -25,7 +27,10 @@ function hasNativeHealthConnectModule(): boolean {
  * - 先透過 TurboModuleRegistry.get('HealthConnect') 安全探測原生模組是否存在，絕不觸發 getEnforcing 崩潰
  * - 獨立 Android v0.2.0+ APK 直接調用 react-native-health-connect v5 讀取今日步數與活動消耗
  */
-export async function syncHealthConnectToday(): Promise<HealthSyncResult> {
+export async function syncHealthConnectToday(options?: {
+  silent?: boolean;
+}): Promise<HealthSyncResult> {
+  const silent = options?.silent ?? false;
   if (Platform.OS !== 'android') {
     return {
       supported: false,
@@ -69,10 +74,27 @@ export async function syncHealthConnectToday(): Promise<HealthSyncResult> {
       };
     }
 
-    await hc.requestPermission([
-      { accessType: 'read', recordType: 'Steps' },
-      { accessType: 'read', recordType: 'ActiveCaloriesBurned' },
-    ]);
+    if (silent) {
+      const granted = await hc.getGrantedPermissions().catch(() => []);
+      const hasReadPerm = granted.some(
+        (p) =>
+          p.accessType === 'read' &&
+          (p.recordType === 'Steps' || p.recordType === 'ActiveCaloriesBurned')
+      );
+      if (!hasReadPerm) {
+        return {
+          supported: false,
+          stepsToday: 0,
+          activeCaloriesKcal: 0,
+          message: '',
+        };
+      }
+    } else {
+      await hc.requestPermission([
+        { accessType: 'read', recordType: 'Steps' },
+        { accessType: 'read', recordType: 'ActiveCaloriesBurned' },
+      ]);
+    }
 
     const now = new Date();
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);

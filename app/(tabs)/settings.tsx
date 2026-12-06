@@ -21,10 +21,7 @@ import {
   getCurrentAppVersion,
   openAppUpdateDownload,
 } from '@/src/services/appUpdater';
-import {
-  openHealthConnectAppSettings,
-  syncHealthConnectToday,
-} from '@/src/services/healthConnect';
+import { openHealthConnectAppSettings } from '@/src/services/healthConnect';
 import { syncRemoteFoodPacks } from '@/src/services/packUpdater';
 import { calculateDailyTargets } from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
@@ -131,7 +128,7 @@ export default function ProfileScreen() {
   const workoutLogs = useAppStore((s) => s.workoutLogs);
   const setLanguage = useAppStore((s) => s.setLanguage);
   const setThemeMode = useAppStore((s) => s.setThemeMode);
-  const logWorkout = useAppStore((s) => s.logWorkout);
+  const syncWatchWorkout = useAppStore((s) => s.syncWatchWorkout);
 
   const [foodCount, setFoodCount] = useState(0);
   const [syncingPacks, setSyncingPacks] = useState(false);
@@ -196,34 +193,55 @@ export default function ProfileScreen() {
   };
 
   const handleHealthConnect = async () => {
-    const res = await syncHealthConnectToday();
-    if (res.supported && res.activeCaloriesKcal > 0) {
-      Alert.alert('Health Connect 手錶同步', res.message, [
-        { text: '取消', style: 'cancel' },
+    const res = await syncWatchWorkout({ silent: false });
+    if (res.status === 'unsupported') {
+      Alert.alert('Health Connect', res.message, [
+        { text: '知道了', style: 'cancel' },
         {
-          text: '計入今日運動',
-          onPress: async () => {
-            await logWorkout({
-              name: `⌚ 手錶同步 (${res.stepsToday.toLocaleString()} 步)`,
-              mode: 'direct_calories',
-              durationMin: null,
-              caloriesBurned: res.activeCaloriesKcal,
-            });
-            Alert.alert('同步成功', `已將 ${res.activeCaloriesKcal} kcal 加入今日運動消耗！`);
-          },
+          text: '開啟健康連線設定',
+          onPress: () => openHealthConnectAppSettings(),
         },
       ]);
       return;
     }
-
-    Alert.alert('Health Connect', res.message, [
-      { text: '知道了', style: 'cancel' },
-      {
-        text: '開啟健康連線設定',
-        onPress: () => openHealthConnectAppSettings(),
-      },
-    ]);
+    if (res.status === 'no_data') {
+      Alert.alert('Health Connect', res.message);
+      return;
+    }
+    if (res.status === 'unchanged') {
+      Alert.alert(
+        '今日步數已記錄',
+        `今日手錶數據（${res.stepsToday.toLocaleString()} 步 · ${res.caloriesBurned} kcal）已經記錄，暫無新變化，無需重複寫入。\n\n已開啟每 3 小時自動同步。`
+      );
+      return;
+    }
+    if (res.status === 'updated') {
+      const prevStepStr =
+        res.prevSteps != null ? `${res.prevSteps.toLocaleString()} 步 → ` : '';
+      Alert.alert(
+        '已覆蓋更新今日手錶數據',
+        `偵測到最新步數，已自動覆蓋舊記錄：\n${prevStepStr}${res.stepsToday.toLocaleString()} 步（${res.prevCalories ?? 0} → ${res.caloriesBurned} kcal）\n\n每 3 小時將自動靜默同步。`
+      );
+      return;
+    }
+    Alert.alert(
+      '手錶同步成功',
+      `已記錄今日手錶數據：${res.stepsToday.toLocaleString()} 步 · ${res.caloriesBurned} kcal。\n\n已啟用每 3 小時自動同步，步數變化時將自動覆蓋更新。`
+    );
   };
+
+  const healthSyncSubtitle = useMemo(() => {
+    if (!profile.health_auto_sync_enabled) {
+      return '紅米手錶 / 小米運動健康（防重複覆蓋 · 每 3 小時自動同步）';
+    }
+    if (!profile.health_last_sync_at) {
+      return '已啟用每 3 小時自動同步 · 點擊立即同步';
+    }
+    const d = new Date(profile.health_last_sync_at);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `每 3 小時自動同步 · 上次同步 ${hh}:${mm}`;
+  }, [profile.health_auto_sync_enabled, profile.health_last_sync_at]);
 
   const handleCheckAppUpdate = async () => {
     if (checkingUpdate) return;
@@ -341,7 +359,7 @@ export default function ProfileScreen() {
             icon="watch-outline"
             iconColor={colors.protein}
             title="Health Connect 裝置聯動"
-            subtitle="紅米手錶 / 小米運動健康步數與消耗"
+            subtitle={healthSyncSubtitle}
             onPress={handleHealthConnect}
             isLast
             colors={colors}

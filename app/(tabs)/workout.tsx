@@ -20,10 +20,7 @@ import {
   WorkoutCategory,
   WorkoutPreset,
 } from '@/src/db/workouts';
-import {
-  openHealthConnectAppSettings,
-  syncHealthConnectToday,
-} from '@/src/services/healthConnect';
+import { openHealthConnectAppSettings } from '@/src/services/healthConnect';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
@@ -40,6 +37,7 @@ export default function WorkoutScreen() {
   const profile = useAppStore((s) => s.profile);
   const workoutLogs = useAppStore((s) => s.workoutLogs);
   const logWorkout = useAppStore((s) => s.logWorkout);
+  const syncWatchWorkout = useAppStore((s) => s.syncWatchWorkout);
   const removeWorkoutLog = useAppStore((s) => s.removeWorkoutLog);
 
   const weightKg = profile?.current_weight_kg ?? 70;
@@ -67,26 +65,40 @@ export default function WorkoutScreen() {
   };
 
   const handleSyncHealthConnect = async () => {
-    const res = await syncHealthConnectToday();
-    if (!res.supported) {
+    const res = await syncWatchWorkout({ silent: false });
+    if (res.status === 'unsupported') {
       Alert.alert('Health Connect 同步說明', res.message, [
         { text: '知道了', style: 'cancel' },
         { text: '開啟健康連線設定', onPress: () => openHealthConnectAppSettings() },
       ]);
       return;
     }
-    if (res.activeCaloriesKcal > 0) {
-      await logWorkout({
-        name: `⌚ Health Connect (${res.stepsToday.toLocaleString()} 步)`,
-        mode: 'direct_calories',
-        durationMin: null,
-        caloriesBurned: res.activeCaloriesKcal,
-      });
-      hapticSuccess();
-      Alert.alert('手錶同步完成', `${res.message}\n\n已自動計入今日運動消耗！`);
-    } else {
+    if (res.status === 'no_data') {
       Alert.alert('Health Connect', res.message);
+      return;
     }
+    if (res.status === 'unchanged') {
+      hapticSelection();
+      Alert.alert(
+        '今日步數已記錄',
+        `今日手錶數據（${res.stepsToday.toLocaleString()} 步 · ${res.caloriesBurned} kcal）已經記錄，步數暫無新變化，無需重複記錄。\n\n系統亦會每 3 小時自動靜默同步。`
+      );
+      return;
+    }
+    hapticSuccess();
+    if (res.status === 'updated') {
+      const prevStepStr =
+        res.prevSteps != null ? `${res.prevSteps.toLocaleString()} 步 → ` : '';
+      Alert.alert(
+        '已覆蓋更新今日手錶數據',
+        `偵測到最新步數，已取代上次記錄：\n${prevStepStr}${res.stepsToday.toLocaleString()} 步（${res.prevCalories ?? 0} → ${res.caloriesBurned} kcal）\n\n已自動開啟每 3 小時同步。`
+      );
+      return;
+    }
+    Alert.alert(
+      '手錶同步完成',
+      `已記錄今日手錶消耗：${res.stepsToday.toLocaleString()} 步 · ${res.caloriesBurned} kcal！\n\n之後再次點擊若步數增加會直接覆蓋舊記錄，並會每 3 小時自動同步。`
+    );
   };
 
   const handleSubmit = async () => {

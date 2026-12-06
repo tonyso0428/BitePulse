@@ -220,6 +220,14 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
   if (!profileCols.some((c) => c.name === 'cloud_last_sync_at')) {
     await db.execAsync(`ALTER TABLE user_profile ADD COLUMN cloud_last_sync_at TEXT`);
   }
+  if (!profileCols.some((c) => c.name === 'health_auto_sync_enabled')) {
+    await db.execAsync(
+      `ALTER TABLE user_profile ADD COLUMN health_auto_sync_enabled INTEGER NOT NULL DEFAULT 0`
+    );
+  }
+  if (!profileCols.some((c) => c.name === 'health_last_sync_at')) {
+    await db.execAsync(`ALTER TABLE user_profile ADD COLUMN health_last_sync_at TEXT`);
+  }
 
   // 将旧默认模型 qwen-vl-max 平滑升级为 qwen3.8-flash
   await db.runAsync(
@@ -410,7 +418,8 @@ export async function updateUserProfile(
       daily_water_goal_ml = ?, language = ?, theme_mode = ?, gemini_api_key = ?,
       ai_provider = ?, ai_api_key = ?, ai_base_url = ?, ai_model = ?,
       has_onboarded = ?, cloud_sync_url = ?, cloud_username = ?,
-      cloud_auth_token = ?, cloud_last_sync_at = ?, updated_at = ?
+      cloud_auth_token = ?, cloud_last_sync_at = ?,
+      health_auto_sync_enabled = ?, health_last_sync_at = ?, updated_at = ?
     WHERE id = 1`,
     [
       merged.nickname || 'BitePulse 用戶',
@@ -436,6 +445,8 @@ export async function updateUserProfile(
       merged.cloud_username ?? null,
       merged.cloud_auth_token ?? null,
       merged.cloud_last_sync_at ?? null,
+      merged.health_auto_sync_enabled ?? 0,
+      merged.health_last_sync_at ?? null,
       merged.updated_at,
     ]
   );
@@ -1038,6 +1049,98 @@ export async function addWorkoutLog(
 export async function deleteWorkoutLog(id: string): Promise<void> {
   const db = await getDatabase();
   await db.runAsync('DELETE FROM workout_logs WHERE id = ?', [id]);
+}
+
+export interface UpsertHealthWorkoutResult {
+  status: 'inserted' | 'updated' | 'unchanged';
+  stepsToday: number;
+  caloriesBurned: number;
+  prevSteps?: number;
+  prevCalories?: number;
+}
+
+function parseStepsFromWorkoutName(name: string): number | undefined {
+  const match = name.match(/\(([0-9,]+)\s*步\)/);
+  if (!match) return undefined;
+  const parsed = parseInt(match[1].replace(/,/g, ''), 10);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+/**
+ * 手錶（Health Connect）防重複覆蓋寫入：
+ * - 同一天只保留 1 筆手錶同步記錄
+ * - 若步數與卡路里皆無變化，回傳 unchanged，絕不重複新增
+ * - 若步數或卡路里有變化，直接覆蓋更新原本的當日手錶記錄（並清理舊版重複項）
+ */
+export async function upsertHealthConnectWorkoutLog(input: {
+  logDate: string;
+  stepsToday: number;
+  caloriesBurned: number;
+}): Promise<UpsertHealthWorkoutResult> {
+  const db = await getDatabase();
+  const roundedSteps = Math.max(0, Math.round(input.stepsToday));
+  const roundedKcal = Math.max(0, Math.round(input.caloriesBurned));
+  const name = `⌚ Health Connect (${roundedSteps.toLocaleString()} 步)`;
+  const now = new Date().toISOString();
+
+  const existingRows = await db.getAllAsync<WorkoutLog>(
+    `SELECT * FROM workout_logs
+     WHERE log_date = ? AND (source = 'health_connect' OR name LIKE '⌚%')
+     ORDER BY created_at DESC`,
+    [input.logDate]
+  );
+
+  if (existingRows.length > 0) {
+    const primary = existingRows[0];
+    const prevSteps = parseStepsFromWorkoutName(primary.name);
+    const prevCalories = Math.round(primary.calories_burned);
+    const hasExtraDuplicates = existingRows.length > 1;
+
+    if (!hasExtraDuplicates && prevSteps === roundedSteps && prevCalories === roundedKcal) {
+      return {
+        status: 'unchanged',
+        stepsToday: roundedSteps,
+        caloriesBurned: roundedKcal,
+        prevSteps,
+        prevCalories,
+      };
+    }
+
+    await db.withTransactionAsync(async () => {
+      await db.runAsync(
+        `UPDATE workout_logs
+         SET name = ?, mode = 'direct_calories', duration_min = NULL,
+             calories_burned = ?, source = 'health_connect', created_at = ?
+         WHERE id = ?`,
+        [name, roundedKcal, now, primary.id]
+      );
+      for (let i = 1; i < existingRows.length; i++) {
+        await db.runAsync('DELETE FROM workout_logs WHERE id = ?', [existingRows[i].id]);
+      }
+    });
+
+    return {
+      status: 'updated',
+      stepsToday: roundedSteps,
+      caloriesBurned: roundedKcal,
+      prevSteps,
+      prevCalories,
+    };
+  }
+
+  const id = `wlog-hc-${input.logDate}-${Date.now()}`;
+  await db.runAsync(
+    `INSERT INTO workout_logs (
+      id, log_date, name, mode, duration_min, calories_burned, source, created_at
+    ) VALUES (?, ?, ?, 'direct_calories', NULL, ?, 'health_connect', ?)`,
+    [id, input.logDate, name, roundedKcal, now]
+  );
+
+  return {
+    status: 'inserted',
+    stepsToday: roundedSteps,
+    caloriesBurned: roundedKcal,
+  };
 }
 
 export async function getWeightLogs(limit = 60): Promise<WeightLog[]> {

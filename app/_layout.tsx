@@ -1,10 +1,11 @@
 import React, { useEffect, useRef } from 'react';
-import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, StyleSheet, View } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import '@/src/i18n';
 import { checkAppUpdate, openAppUpdateDownload } from '@/src/services/appUpdater';
+import { HEALTH_AUTO_SYNC_INTERVAL_MS } from '@/src/services/healthConnect';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { useTheme } from '@/src/theme/useTheme';
 
@@ -16,6 +17,7 @@ export default function RootLayout() {
   const router = useRouter();
   const segments = useSegments();
   const checkedUpdateRef = useRef(false);
+  const autoSyncWatchBusyRef = useRef(false);
 
   useEffect(() => {
     bootstrap().catch((err) => {
@@ -45,6 +47,47 @@ export default function RootLayout() {
       .catch(() => {
         // 離線或超時靜默忽略，不干擾正常使用
       });
+  }, [isReady]);
+
+  // 若已連接過 Health Connect，啟動／切回前景／持續運行時每 3 小時自動靜默同步手錶步數並覆蓋更新
+  useEffect(() => {
+    if (!isReady) return;
+
+    const maybeAutoSyncWatch = () => {
+      if (autoSyncWatchBusyRef.current) return;
+      const { profile: currentProfile, syncWatchWorkout } = useAppStore.getState();
+      if (!currentProfile || currentProfile.health_auto_sync_enabled !== 1) return;
+
+      const lastMs = currentProfile.health_last_sync_at
+        ? Date.parse(currentProfile.health_last_sync_at)
+        : 0;
+      if (Number.isFinite(lastMs) && Date.now() - lastMs < HEALTH_AUTO_SYNC_INTERVAL_MS) {
+        return;
+      }
+
+      autoSyncWatchBusyRef.current = true;
+      syncWatchWorkout({ silent: true })
+        .catch(() => {
+          // 靜默自動同步失敗不干擾用戶
+        })
+        .finally(() => {
+          autoSyncWatchBusyRef.current = false;
+        });
+    };
+
+    const initTimer = setTimeout(maybeAutoSyncWatch, 2000);
+    const interval = setInterval(maybeAutoSyncWatch, HEALTH_AUTO_SYNC_INTERVAL_MS);
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        maybeAutoSyncWatch();
+      }
+    });
+
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(interval);
+      sub.remove();
+    };
   }, [isReady]);
 
   // 首次安裝的新用戶自動進入 3 步新手引導（允許跳轉雲端登入還原頁）
