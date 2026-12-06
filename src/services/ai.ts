@@ -11,6 +11,46 @@ import { AIProvider, AppLanguage, DailyNutritionTarget, UserProfile } from '@/sr
 
 export type { AIFoodEstimateResult };
 
+export type AIScanDepth = 'fast' | 'balanced' | 'deep';
+
+export interface AIScanDepthConfig {
+  id: AIScanDepth;
+  label: string;
+  shortLabel: string;
+  enableThinking: boolean;
+  thinkingBudget?: number;
+  imageDetail: 'low' | 'auto' | 'high';
+  hint: string;
+}
+
+export const AI_SCAN_DEPTH_PRESETS: Record<AIScanDepth, AIScanDepthConfig> = {
+  fast: {
+    id: 'fast',
+    label: '⚡ 極速省流',
+    shortLabel: '極速省流',
+    enableThinking: false,
+    imageDetail: 'low',
+    hint: '關閉深度思考 · 精簡提示詞 · 最省 Token（適合蘋果、雞蛋、單一食物）',
+  },
+  balanced: {
+    id: 'balanced',
+    label: '⚖️ 標準均衡',
+    shortLabel: '標準均衡',
+    enableThinking: false,
+    imageDetail: 'auto',
+    hint: '關閉深度思考 · 標準香港飲食提示詞（適合一般單碟飯麵／快餐）',
+  },
+  deep: {
+    id: 'deep',
+    label: '🧠 深度推理',
+    shortLabel: '深度推理',
+    enableThinking: true,
+    thinkingBudget: 1024,
+    imageDetail: 'high',
+    hint: '開啟深度思考 · 逐項食材與隱形油醬拆解（適合複雜拼盤／茶餐廳多菜）',
+  },
+};
+
 export interface ResolvedAIConfig {
   provider: AIProvider;
   apiKey: string;
@@ -87,6 +127,9 @@ export function hasConfiguredAIKey(profile: UserProfile | null): boolean {
   return cfg.apiKey.length > 0;
 }
 
+const COMPACT_JSON_SPEC =
+  '只輸出純JSON物件（無Markdown），含欄位: name_tc, name_sc, name_en, brand_or_chain, serving_label, serving_grams, calories, protein, carbs, fat, fiber, sodium, sugar, confidence_note。';
+
 const JSON_FORMAT_SPEC = `
 請嚴格只返回一個合法的 JSON 物件，不要任何 Markdown 代碼塊或額外文字，欄位如下：
 {
@@ -155,17 +198,31 @@ interface OpenAIChatResponse {
   };
 }
 
+function supportsDashScopeThinking(provider: AIProvider): boolean {
+  return (
+    provider === 'qwen_intl' ||
+    provider === 'qwen_hk' ||
+    provider === 'qwen_cn' ||
+    provider === 'invite_proxy'
+  );
+}
+
 async function callOpenAICompatible(params: {
   config: ResolvedAIConfig;
   prompt: string;
   imageBase64?: string;
   imageMime?: string;
   expectJson?: boolean;
+  scanDepth?: AIScanDepth;
+  imageDetailOverride?: 'low' | 'auto' | 'high';
 }): Promise<string> {
-  const { config, prompt, imageBase64, imageMime = 'image/jpeg' } = params;
+  const { config, prompt, imageBase64, imageMime = 'image/jpeg', scanDepth = 'balanced' } = params;
   if (!config.apiKey) {
     throw new Error('請先在「設定」頁面填入你的 AI API Key。');
   }
+
+  const depthCfg = AI_SCAN_DEPTH_PRESETS[scanDepth] ?? AI_SCAN_DEPTH_PRESETS.balanced;
+  const imageDetail = params.imageDetailOverride ?? depthCfg.imageDetail;
 
   const endpoint = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
   const userContent = imageBase64
@@ -174,7 +231,7 @@ async function callOpenAICompatible(params: {
           type: 'image_url',
           image_url: {
             url: `data:${imageMime};base64,${imageBase64}`,
-            detail: 'high',
+            detail: imageDetail,
           },
         },
         {
@@ -184,22 +241,31 @@ async function callOpenAICompatible(params: {
       ]
     : prompt;
 
+  const requestBody: Record<string, unknown> = {
+    model: config.model,
+    temperature: 0.2,
+    messages: [
+      {
+        role: 'user',
+        content: userContent,
+      },
+    ],
+  };
+
+  if (supportsDashScopeThinking(config.provider)) {
+    requestBody.enable_thinking = depthCfg.enableThinking;
+    if (depthCfg.enableThinking && depthCfg.thinkingBudget) {
+      requestBody.thinking_budget = depthCfg.thinkingBudget;
+    }
+  }
+
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${config.apiKey}`,
     },
-    body: JSON.stringify({
-      model: config.model,
-      temperature: 0.2,
-      messages: [
-        {
-          role: 'user',
-          content: userContent,
-        },
-      ],
-    }),
+    body: JSON.stringify(requestBody),
   });
 
   const data = (await response.json()) as OpenAIChatResponse;
@@ -226,13 +292,24 @@ const CONSERVATIVE_ESTIMATION_RULE = [
   '- 保持 Atwater 能量合理性（protein×4 + carbs×4 + fat×9 ≈ calories），並在 confidence_note 簡短標註「已按保守偏高估算（約 85 分位）」。',
 ].join('\n');
 
+const DEEP_BREAKDOWN_RULE = [
+  '【深度多維拆解步驟（複雜餐點專用）】：',
+  '1. 先逐一清點圖中所有可見組件（主食飯麵克數、肉類部位與是否帶皮／肥肉、配菜、蛋類、飲品與醬汁），分別估算重量與營養後加總。',
+  '2. 特別核算港式／中式烹調隱形熱量：走油／拉油／煎炸吸油（+80~180 kcal）、濃芡汁／咖喱／豉油汁／沙律醬（+60~150 kcal 與高鈉）。',
+  '3. 嚴格執行 Atwater 能量自檢：|protein×4 + carbs×4 + fat×9 - calories| <= 10%，且 sugar <= carbs、fiber <= carbs。',
+  '4. 最後按【減脂保守偏高（約 85 分位）】原則定稿，並在 confidence_note 簡要列出主要拆解項與估算假設。',
+].join('\n');
+
 export async function analyzeMealPhotoUnified(params: {
   profile: UserProfile | null;
   base64: string;
   mimeType?: string;
   userHint?: string;
+  scanDepth?: AIScanDepth;
 }): Promise<AIFoodEstimateResult> {
   const config = resolveAIConfig(params.profile);
+  const scanDepth: AIScanDepth = params.scanDepth ?? 'balanced';
+
   if (config.provider === 'gemini') {
     return geminiAnalyzeMealPhoto({
       apiKey: config.apiKey,
@@ -242,15 +319,37 @@ export async function analyzeMealPhotoUnified(params: {
     });
   }
 
-  const prompt = [
-    '你是一位熟悉香港茶餐廳、連鎖快餐、便利店與亞洲飲食的專業營養師。',
-    '請識別這張餐點照片中的食物與份量，並估算整份餐點的完整「4+3」營養數據（熱量 kcal、蛋白質 g、碳水 g、脂肪 g、膳食纖維 g、鈉 mg、糖 g）。',
-    CONSERVATIVE_ESTIMATION_RULE,
-    params.userHint?.trim() ? `用戶補充說明：${params.userHint.trim()}` : '',
-    JSON_FORMAT_SPEC,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  let prompt: string;
+  if (scanDepth === 'fast') {
+    prompt = [
+      '識別圖中食物並估算整份 7 項營養（kcal/蛋白/碳水/脂肪/纖維/鈉mg/糖）。若有估計區間取偏高約 85 分位（寧高勿低），蛋白寫實。',
+      params.userHint?.trim() ? `備註：${params.userHint.trim()}` : '',
+      COMPACT_JSON_SPEC,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  } else if (scanDepth === 'deep') {
+    prompt = [
+      '你是一位專精香港茶餐廳、燒味、連鎖快餐與亞洲飲食的資深臨床營養師。',
+      '請精細識別這張餐點照片中的所有食物與份量，並估算整份餐點的完整「4+3」營養數據（熱量 kcal、蛋白質 g、碳水 g、脂肪 g、膳食纖維 g、鈉 mg、糖 g）。',
+      DEEP_BREAKDOWN_RULE,
+      CONSERVATIVE_ESTIMATION_RULE,
+      params.userHint?.trim() ? `用戶補充說明：${params.userHint.trim()}` : '',
+      JSON_FORMAT_SPEC,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  } else {
+    prompt = [
+      '你是一位熟悉香港茶餐廳、連鎖快餐、便利店與亞洲飲食的專業營養師。',
+      '請識別這張餐點照片中的食物與份量，並估算整份餐點的完整「4+3」營養數據（熱量 kcal、蛋白質 g、碳水 g、脂肪 g、膳食纖維 g、鈉 mg、糖 g）。',
+      CONSERVATIVE_ESTIMATION_RULE,
+      params.userHint?.trim() ? `用戶補充說明：${params.userHint.trim()}` : '',
+      JSON_FORMAT_SPEC,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
 
   const raw = await callOpenAICompatible({
     config,
@@ -258,6 +357,7 @@ export async function analyzeMealPhotoUnified(params: {
     imageBase64: params.base64,
     imageMime: params.mimeType,
     expectJson: true,
+    scanDepth,
   });
   return extractJsonObject(raw);
 }
@@ -267,8 +367,11 @@ export async function ocrNutritionLabelUnified(params: {
   base64: string;
   mimeType?: string;
   productHint?: string;
+  scanDepth?: AIScanDepth;
 }): Promise<AIFoodEstimateResult> {
   const config = resolveAIConfig(params.profile);
+  const scanDepth: AIScanDepth = params.scanDepth ?? 'balanced';
+
   if (config.provider === 'gemini') {
     return geminiOcrNutritionLabel({
       apiKey: config.apiKey,
@@ -278,17 +381,26 @@ export async function ocrNutritionLabelUnified(params: {
     });
   }
 
-  const prompt = [
-    '你是一位精準的食品包裝營養成分表 OCR 解析助手（熟悉香港、日本、台灣與歐美營養標籤）。',
-    '請讀取圖片中的營養成分表（Nutrition Facts / 栄養成分表示），提取產品名稱、品牌、每份規格（serving_label 與 serving_grams）及「每份」的 7 項營養數據。',
-    '- 若日本標籤標示「食塩相当量 (g)」，請按 1g 食鹽 = 393mg 鈉換算為 sodium (mg)。',
-    '- 若熱量單位為 kJ，請除以 4.184 換算為 kcal。',
-    '- 若標籤只列出每 100g 且無淨重，請設 serving_grams=100, serving_label="100g"。',
-    params.productHint?.trim() ? `用戶補充資訊：${params.productHint.trim()}` : '',
-    JSON_FORMAT_SPEC,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const prompt =
+    scanDepth === 'fast'
+      ? [
+          '精準 OCR 讀取圖片營養標籤的每份 7 項數據（日本食塩相当量×393=鈉mg；kJ÷4.184=kcal；僅每100g則serving_grams=100）。',
+          params.productHint?.trim() ? `備註：${params.productHint.trim()}` : '',
+          COMPACT_JSON_SPEC,
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : [
+          '你是一位精準的食品包裝營養成分表 OCR 解析助手（熟悉香港、日本、台灣與歐美營養標籤）。',
+          '請讀取圖片中的營養成分表（Nutrition Facts / 栄養成分表示），提取產品名稱、品牌、每份規格（serving_label 與 serving_grams）及「每份」的 7 項營養數據。',
+          '- 若日本標籤標示「食塩相当量 (g)」，請按 1g 食鹽 = 393mg 鈉換算為 sodium (mg)。',
+          '- 若熱量單位為 kJ，請除以 4.184 換算為 kcal。',
+          '- 若標籤只列出每 100g 且無淨重，請設 serving_grams=100, serving_label="100g"。',
+          params.productHint?.trim() ? `用戶補充資訊：${params.productHint.trim()}` : '',
+          JSON_FORMAT_SPEC,
+        ]
+          .filter(Boolean)
+          .join('\n');
 
   const raw = await callOpenAICompatible({
     config,
@@ -296,6 +408,9 @@ export async function ocrNutritionLabelUnified(params: {
     imageBase64: params.base64,
     imageMime: params.mimeType,
     expectJson: true,
+    scanDepth,
+    // OCR 文字辨識一律維持高解析度細節，避免小字看不清
+    imageDetailOverride: 'high',
   });
   return extractJsonObject(raw);
 }
@@ -303,8 +418,11 @@ export async function ocrNutritionLabelUnified(params: {
 export async function estimateRestaurantDishUnified(params: {
   profile: UserProfile | null;
   dishQuery: string;
+  scanDepth?: AIScanDepth;
 }): Promise<AIFoodEstimateResult> {
   const config = resolveAIConfig(params.profile);
+  const scanDepth: AIScanDepth = params.scanDepth ?? 'balanced';
+
   if (config.provider === 'gemini') {
     return geminiEstimateRestaurantDish({
       apiKey: config.apiKey,
@@ -312,19 +430,29 @@ export async function estimateRestaurantDishUnified(params: {
     });
   }
 
-  const prompt = [
-    '你是一位熟悉香港本地連鎖餐廳（麥當勞 HK、大快活、大家樂、美心MX、譚仔三哥、譚仔、薩莉亞 HK、吉野家 HK、7-Eleven、OK便利店、茶餐廳）的專業營養師。',
-    `請根據以下菜品名稱，估算一份標準份量的完整「4+3」7 項營養數據：`,
-    `菜品：${params.dishQuery.trim()}`,
-    CONSERVATIVE_ESTIMATION_RULE,
-    '若用戶明確備註「走汁 / 少飯 / 走甜 / 走皮 / 不飲湯」，請在保守基準上按實際減少的醬汁／飯量相應下調數值。',
-    JSON_FORMAT_SPEC,
-  ].join('\n');
+  const prompt =
+    scanDepth === 'fast'
+      ? [
+          `估算香港菜品「${params.dishQuery.trim()}」標準一份 7 項營養（kcal/蛋白/碳水/脂肪/纖維/鈉mg/糖）。取區間偏高約 85 分位，蛋白寫實；若有走汁/少飯/走甜相應下調。`,
+          COMPACT_JSON_SPEC,
+        ].join('\n')
+      : [
+          '你是一位熟悉香港本地連鎖餐廳（麥當勞 HK、大快活、大家樂、美心MX、譚仔三哥、譚仔、薩莉亞 HK、吉野家 HK、7-Eleven、OK便利店、茶餐廳）的專業營養師。',
+          `請根據以下菜品名稱，估算一份標準份量的完整「4+3」7 項營養數據：`,
+          `菜品：${params.dishQuery.trim()}`,
+          scanDepth === 'deep' ? DEEP_BREAKDOWN_RULE : '',
+          CONSERVATIVE_ESTIMATION_RULE,
+          '若用戶明確備註「走汁 / 少飯 / 走甜 / 走皮 / 不飲湯」，請在保守基準上按實際減少的醬汁／飯量相應下調數值。',
+          JSON_FORMAT_SPEC,
+        ]
+          .filter(Boolean)
+          .join('\n');
 
   const raw = await callOpenAICompatible({
     config,
     prompt,
     expectJson: true,
+    scanDepth,
   });
   return extractJsonObject(raw);
 }

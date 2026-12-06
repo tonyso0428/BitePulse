@@ -20,7 +20,9 @@ import { Card } from '@/src/components/Card';
 import { saveCustomFood } from '@/src/db/database';
 import {
   AIFoodEstimateResult,
+  AIScanDepth,
   AI_PROVIDER_PRESETS,
+  AI_SCAN_DEPTH_PRESETS,
   analyzeMealPhotoUnified,
   estimateRestaurantDishUnified,
   hasConfiguredAIKey,
@@ -31,10 +33,12 @@ import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
 import { MealType } from '@/src/types/models';
+import { hapticSelection } from '@/src/utils/haptics';
 
 type AIMode = 'photo' | 'ocr' | 'dish';
 
 const MEAL_TABS: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
+const DEPTH_ORDER: AIScanDepth[] = ['fast', 'balanced', 'deep'];
 
 export default function AIAssistantScreen() {
   const { t } = useTranslation();
@@ -51,6 +55,8 @@ export default function AIAssistantScreen() {
   const profile = useAppStore((s) => s.profile);
   const selectedMealType = useAppStore((s) => s.selectedMealType);
   const setSelectedMealType = useAppStore((s) => s.setSelectedMealType);
+  const scanDepth = useAppStore((s) => s.aiScanDepth);
+  const setScanDepth = useAppStore((s) => s.setAiScanDepth);
   const logFoodItem = useAppStore((s) => s.logFoodItem);
 
   const initialMode: AIMode =
@@ -70,12 +76,15 @@ export default function AIAssistantScreen() {
 
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<AIFoodEstimateResult | null>(null);
+  const [lastElapsedSec, setLastElapsedSec] = useState<number | null>(null);
+  const [lastUsedDepth, setLastUsedDepth] = useState<AIScanDepth>('balanced');
   const [saveToLibrary, setSaveToLibrary] = useState(true);
   const autoLaunchedRef = useRef(false);
 
   const aiReady = hasConfiguredAIKey(profile);
   const activeConfig = resolveAIConfig(profile);
   const providerLabel = AI_PROVIDER_PRESETS[activeConfig.provider].label;
+  const activeDepthCfg = AI_SCAN_DEPTH_PRESETS[scanDepth];
 
   const runAnalysisWithImage = async (
     base64: string,
@@ -90,8 +99,11 @@ export default function AIAssistantScreen() {
       return;
     }
 
+    const usedDepth = useAppStore.getState().aiScanDepth;
+    const t0 = Date.now();
     setLoading(true);
     setResult(null);
+    setLastElapsedSec(null);
     try {
       const res =
         targetMode === 'ocr'
@@ -102,13 +114,17 @@ export default function AIAssistantScreen() {
               productHint: [userHint.trim(), barcode.trim() ? `條碼:${barcode.trim()}` : '']
                 .filter(Boolean)
                 .join(' '),
+              scanDepth: usedDepth,
             })
           : await analyzeMealPhotoUnified({
               profile,
               base64,
               mimeType,
               userHint,
+              scanDepth: usedDepth,
             });
+      setLastElapsedSec(Math.round((Date.now() - t0) / 100) / 10);
+      setLastUsedDepth(usedDepth);
       setResult(res);
     } catch (err) {
       Alert.alert(
@@ -194,8 +210,10 @@ export default function AIAssistantScreen() {
       return;
     }
 
+    const t0 = Date.now();
     setLoading(true);
     setResult(null);
+    setLastElapsedSec(null);
 
     try {
       if (mode === 'dish') {
@@ -206,7 +224,10 @@ export default function AIAssistantScreen() {
         const res = await estimateRestaurantDishUnified({
           profile,
           dishQuery: dishQuery.trim(),
+          scanDepth,
         });
+        setLastElapsedSec(Math.round((Date.now() - t0) / 100) / 10);
+        setLastUsedDepth(scanDepth);
         setResult(res);
       } else {
         if (!imageBase64) {
@@ -222,13 +243,17 @@ export default function AIAssistantScreen() {
                 productHint: [userHint.trim(), barcode.trim() ? `條碼:${barcode.trim()}` : '']
                   .filter(Boolean)
                   .join(' '),
+                scanDepth,
               })
             : await analyzeMealPhotoUnified({
                 profile,
                 base64: imageBase64,
                 mimeType: imageMime,
                 userHint,
+                scanDepth,
               });
+        setLastElapsedSec(Math.round((Date.now() - t0) / 100) / 10);
+        setLastUsedDepth(scanDepth);
         setResult(res);
       }
     } catch (err) {
@@ -394,6 +419,49 @@ export default function AIAssistantScreen() {
             </>
           )}
 
+          {/* 掃描強度與深度思考選擇器（節省時間與 Token） */}
+          <View style={styles.depthSection}>
+            <View style={styles.depthHeaderRow}>
+              <Text style={styles.label}>分析強度 / 深度思考</Text>
+              <View
+                style={[
+                  styles.thinkingTag,
+                  activeDepthCfg.enableThinking && styles.thinkingTagOn,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.thinkingTagText,
+                    activeDepthCfg.enableThinking && styles.thinkingTagTextOn,
+                  ]}
+                >
+                  {activeDepthCfg.enableThinking ? '深度思考 ON' : '深度思考 OFF'}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.depthRow}>
+              {DEPTH_ORDER.map((depthId) => {
+                const cfg = AI_SCAN_DEPTH_PRESETS[depthId];
+                const active = scanDepth === depthId;
+                return (
+                  <Pressable
+                    key={depthId}
+                    style={[styles.depthPill, active && styles.depthPillActive]}
+                    onPress={() => {
+                      hapticSelection();
+                      setScanDepth(depthId);
+                    }}
+                  >
+                    <Text style={[styles.depthPillText, active && styles.depthPillTextActive]}>
+                      {cfg.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text style={styles.depthHint}>{activeDepthCfg.hint}</Text>
+          </View>
+
           <Pressable
             style={[styles.analyzeBtn, loading && { opacity: 0.7 }]}
             onPress={handleRunAI}
@@ -423,7 +491,8 @@ export default function AIAssistantScreen() {
               <Text style={styles.resultName}>{result.name_tc}</Text>
               <View style={styles.aiBadge}>
                 <Text style={styles.aiBadgeText}>
-                  {mode === 'ocr' ? 'OCR 解析' : 'AI 估算'}
+                  {mode === 'ocr' ? 'OCR' : AI_SCAN_DEPTH_PRESETS[lastUsedDepth].shortLabel}
+                  {lastElapsedSec != null ? ` · ${lastElapsedSec}s` : ''}
                 </Text>
               </View>
             </View>
@@ -607,6 +676,62 @@ const createStyles = (colors: ThemeColors) =>
       width: '100%',
       height: 200,
       borderRadius: Radius.md,
+    },
+    depthSection: {
+      gap: 6,
+      paddingTop: 2,
+    },
+    depthHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    thinkingTag: {
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: Radius.full,
+      backgroundColor: colors.surfaceMuted,
+    },
+    thinkingTagOn: {
+      backgroundColor: colors.accentLight,
+    },
+    thinkingTagText: {
+      fontSize: 10,
+      fontWeight: '700',
+      color: colors.textMuted,
+    },
+    thinkingTagTextOn: {
+      color: colors.accent,
+    },
+    depthRow: {
+      flexDirection: 'row',
+      gap: 6,
+    },
+    depthPill: {
+      flex: 1,
+      paddingVertical: 8,
+      borderRadius: Radius.md,
+      backgroundColor: colors.surfaceMuted,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+      alignItems: 'center',
+    },
+    depthPillActive: {
+      backgroundColor: colors.primaryLight,
+      borderColor: colors.primary,
+    },
+    depthPillText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textSecondary,
+    },
+    depthPillTextActive: {
+      color: colors.primaryDark,
+    },
+    depthHint: {
+      fontSize: 11,
+      color: colors.textMuted,
+      lineHeight: 16,
     },
     analyzeBtn: {
       marginTop: 4,
