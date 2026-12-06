@@ -128,7 +128,7 @@ export function hasConfiguredAIKey(profile: UserProfile | null): boolean {
 }
 
 const COMPACT_JSON_SPEC =
-  '只輸出純JSON物件（無Markdown），含欄位: name_tc, name_sc, name_en, brand_or_chain, serving_label, serving_grams, calories, protein, carbs, fat, fiber, sodium, sugar, confidence_note。';
+  '只輸出純JSON物件（無Markdown），含欄位: name_tc, name_sc, name_en, brand_or_chain, serving_label, serving_grams, calories, protein, carbs, fat, fiber, sodium, sugar, confidence_note, ocr_basis_is_100g(布林)。';
 
 const JSON_FORMAT_SPEC = `
 請嚴格只返回一個合法的 JSON 物件，不要任何 Markdown 代碼塊或額外文字，欄位如下：
@@ -146,7 +146,8 @@ const JSON_FORMAT_SPEC = `
   "fiber": 4.2,
   "sodium": 1250,
   "sugar": 6.5,
-  "confidence_note": "簡短說明估算假設（如醬汁、用油或份量）"
+  "confidence_note": "簡短說明估算假設（如醬汁、用油或份量）",
+  "ocr_basis_is_100g": false
 }`.trim();
 
 function extractJsonObject(rawText: string): AIFoodEstimateResult {
@@ -183,6 +184,8 @@ function extractJsonObject(rawText: string): AIFoodEstimateResult {
     sodium: Math.round(num(parsed.sodium, 0)),
     sugar: num(parsed.sugar, 0),
     confidence_note: String(parsed.confidence_note || 'AI 估算結果，建議按實際份量微調'),
+    ocr_basis_is_100g:
+      typeof parsed.ocr_basis_is_100g === 'boolean' ? parsed.ocr_basis_is_100g : undefined,
   };
 }
 
@@ -384,7 +387,7 @@ export async function ocrNutritionLabelUnified(params: {
   const prompt =
     scanDepth === 'fast'
       ? [
-          '精準 OCR 讀取圖片營養標籤的每份 7 項數據（日本食塩相当量×393=鈉mg；kJ÷4.184=kcal；僅每100g則serving_grams=100）。',
+          '精準 OCR 讀取圖片營養標籤 7 項數據，並同時掃描包裝上的「淨重/Net Weight/每份克數(g/ml)」。若用戶指定克數或圖中有淨重，請由每100g自動換算成該克數並設 ocr_basis_is_100g=false；若完全掃不到淨重才按 100g/ml 輸出並設 ocr_basis_is_100g=true。（日本食塩相当量×393=鈉mg；kJ÷4.184=kcal）',
           params.productHint?.trim() ? `備註：${params.productHint.trim()}` : '',
           COMPACT_JSON_SPEC,
         ]
@@ -392,10 +395,13 @@ export async function ocrNutritionLabelUnified(params: {
           .join('\n')
       : [
           '你是一位精準的食品包裝營養成分表 OCR 解析助手（熟悉香港、日本、台灣與歐美營養標籤）。',
-          '請讀取圖片中的營養成分表（Nutrition Facts / 栄養成分表示），提取產品名稱、品牌、每份規格（serving_label 與 serving_grams）及「每份」的 7 項營養數據。',
+          '請讀取圖片中的營養成分表（Nutrition Facts / 栄養成分表示），並同時主動掃描包裝上印有的「淨重 / Net Weight / 內容量 / 容量 (g/ml)」或「每份食用份量 (Serving Size)」。',
+          '換算優先順序：',
+          '1. 若用戶補充資訊中已指定實際克數／容量（例如 68g / 500ml），請一律按該克數由每 100g/ml 精準換算 7 項數據，設 serving_grams 為該數值、ocr_basis_is_100g = false。',
+          '2. 否則，若圖片中可讀到淨重或每份重量（如 65g、330ml），即使營養表是以「每 100g / 100ml」標示，請自動乘以（實際克數 ÷ 100）輸出該份量 7 項數據，設 serving_grams 為偵測數值、ocr_basis_is_100g = false，並在 confidence_note 註明「已自動識別淨重 Xg/ml 並換算」。',
+          '3. 若圖片完全看不到淨重或每份重量、僅有每 100g/100ml，才設 serving_grams = 100、serving_label = "100g"（液體 "100ml"）、ocr_basis_is_100g = true，並在 confidence_note 註明「未掃到包裝淨重，暫按每 100g/ml 輸出」。',
           '- 若日本標籤標示「食塩相当量 (g)」，請按 1g 食鹽 = 393mg 鈉換算為 sodium (mg)。',
           '- 若熱量單位為 kJ，請除以 4.184 換算為 kcal。',
-          '- 若標籤只列出每 100g 且無淨重，請設 serving_grams=100, serving_label="100g"。',
           params.productHint?.trim() ? `用戶補充資訊：${params.productHint.trim()}` : '',
           JSON_FORMAT_SPEC,
         ]

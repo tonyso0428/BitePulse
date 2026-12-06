@@ -39,6 +39,11 @@ type AIMode = 'photo' | 'ocr' | 'dish';
 
 const MEAL_TABS: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 const DEPTH_ORDER: AIScanDepth[] = ['fast', 'balanced', 'deep'];
+const QUICK_GRAM_PRESETS = [50, 100, 150, 250, 330, 500];
+
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
 
 export default function AIAssistantScreen() {
   const { t } = useTranslation();
@@ -67,6 +72,7 @@ export default function AIAssistantScreen() {
     typeof params.query === 'string' ? params.query : ''
   );
   const [userHint, setUserHint] = useState('');
+  const [ocrNetWeight, setOcrNetWeight] = useState('');
   const [barcode, setBarcode] = useState(
     typeof params.barcode === 'string' ? params.barcode : ''
   );
@@ -76,6 +82,7 @@ export default function AIAssistantScreen() {
 
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<AIFoodEstimateResult | null>(null);
+  const [adjustedGrams, setAdjustedGrams] = useState('');
   const [lastElapsedSec, setLastElapsedSec] = useState<number | null>(null);
   const [lastUsedDepth, setLastUsedDepth] = useState<AIScanDepth>('balanced');
   const [saveToLibrary, setSaveToLibrary] = useState(true);
@@ -85,6 +92,72 @@ export default function AIAssistantScreen() {
   const activeConfig = resolveAIConfig(profile);
   const providerLabel = AI_PROVIDER_PRESETS[activeConfig.provider].label;
   const activeDepthCfg = AI_SCAN_DEPTH_PRESETS[scanDepth];
+
+  const isLiquidUnit = useMemo(
+    () => Boolean(result && /(ml|毫升|公升)/i.test(result.serving_label)),
+    [result]
+  );
+
+  const isOcr100gFallback = useMemo(() => {
+    if (!result || mode !== 'ocr') return false;
+    if (result.ocr_basis_is_100g === true) return true;
+    return (
+      result.ocr_basis_is_100g !== false &&
+      result.serving_grams === 100 &&
+      /100\s*(g|ml|克|毫升)/i.test(result.serving_label)
+    );
+  }, [result, mode]);
+
+  const displayResult = useMemo<AIFoodEstimateResult | null>(() => {
+    if (!result) return null;
+    const targetGrams = parseFloat(adjustedGrams.trim());
+    if (!Number.isFinite(targetGrams) || targetGrams <= 0) {
+      return result;
+    }
+    const baseGrams = Math.max(1, result.serving_grams);
+    if (Math.abs(targetGrams - baseGrams) < 0.05) {
+      return result;
+    }
+    const factor = targetGrams / baseGrams;
+    const unitText = isLiquidUnit ? 'ml' : 'g';
+    const cleanGrams = Math.round(targetGrams * 10) / 10;
+    return {
+      ...result,
+      serving_grams: cleanGrams,
+      serving_label: `${cleanGrams}${unitText}`,
+      calories: Math.round(result.calories * factor),
+      protein: round1(result.protein * factor),
+      carbs: round1(result.carbs * factor),
+      fat: round1(result.fat * factor),
+      fiber: round1(result.fiber * factor),
+      sodium: Math.round(result.sodium * factor),
+      sugar: round1(result.sugar * factor),
+    };
+  }, [result, adjustedGrams, isLiquidUnit]);
+
+  const applyNewResult = (res: AIFoodEstimateResult, usedDepth: AIScanDepth, t0: number) => {
+    setLastElapsedSec(Math.round((Date.now() - t0) / 100) / 10);
+    setLastUsedDepth(usedDepth);
+    setResult(res);
+    // 若用戶在掃描前已填入淨重，優先帶入；否則帶入 AI 偵測到的重量（未掃到則為 100）
+    const preWeight = parseFloat(ocrNetWeight.trim());
+    if (mode === 'ocr' && Number.isFinite(preWeight) && preWeight > 0) {
+      setAdjustedGrams(String(preWeight));
+    } else {
+      setAdjustedGrams(String(res.serving_grams));
+    }
+  };
+
+  const buildOcrProductHint = () => {
+    const preWeight = parseFloat(ocrNetWeight.trim());
+    return [
+      userHint.trim(),
+      Number.isFinite(preWeight) && preWeight > 0 ? `用戶指定實際淨重/容量:${preWeight}g` : '',
+      barcode.trim() ? `條碼:${barcode.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  };
 
   const runAnalysisWithImage = async (
     base64: string,
@@ -111,9 +184,7 @@ export default function AIAssistantScreen() {
               profile,
               base64,
               mimeType,
-              productHint: [userHint.trim(), barcode.trim() ? `條碼:${barcode.trim()}` : '']
-                .filter(Boolean)
-                .join(' '),
+              productHint: buildOcrProductHint(),
               scanDepth: usedDepth,
             })
           : await analyzeMealPhotoUnified({
@@ -123,9 +194,7 @@ export default function AIAssistantScreen() {
               userHint,
               scanDepth: usedDepth,
             });
-      setLastElapsedSec(Math.round((Date.now() - t0) / 100) / 10);
-      setLastUsedDepth(usedDepth);
-      setResult(res);
+      applyNewResult(res, usedDepth, t0);
     } catch (err) {
       Alert.alert(
         'AI 分析失敗',
@@ -226,9 +295,7 @@ export default function AIAssistantScreen() {
           dishQuery: dishQuery.trim(),
           scanDepth,
         });
-        setLastElapsedSec(Math.round((Date.now() - t0) / 100) / 10);
-        setLastUsedDepth(scanDepth);
-        setResult(res);
+        applyNewResult(res, scanDepth, t0);
       } else {
         if (!imageBase64) {
           Alert.alert('請先拍照或選圖', '請先拍攝或從相冊選取一張照片再開始分析。');
@@ -240,9 +307,7 @@ export default function AIAssistantScreen() {
                 profile,
                 base64: imageBase64,
                 mimeType: imageMime,
-                productHint: [userHint.trim(), barcode.trim() ? `條碼:${barcode.trim()}` : '']
-                  .filter(Boolean)
-                  .join(' '),
+                productHint: buildOcrProductHint(),
                 scanDepth,
               })
             : await analyzeMealPhotoUnified({
@@ -252,9 +317,7 @@ export default function AIAssistantScreen() {
                 userHint,
                 scanDepth,
               });
-        setLastElapsedSec(Math.round((Date.now() - t0) / 100) / 10);
-        setLastUsedDepth(scanDepth);
-        setResult(res);
+        applyNewResult(res, scanDepth, t0);
       }
     } catch (err) {
       Alert.alert(
@@ -267,25 +330,25 @@ export default function AIAssistantScreen() {
   };
 
   const handleConfirmSaveAndLog = async () => {
-    if (!result) return;
+    if (!displayResult) return;
 
     const savedFood = await saveCustomFood({
-      name_tc: result.name_tc,
-      name_sc: result.name_sc,
-      name_en: result.name_en,
-      brand_or_chain: result.brand_or_chain,
+      name_tc: displayResult.name_tc,
+      name_sc: displayResult.name_sc,
+      name_en: displayResult.name_en,
+      brand_or_chain: displayResult.brand_or_chain,
       category: mode === 'ocr' ? '營養標籤 OCR' : 'AI 估算',
       custom_group: null,
       barcode: barcode.trim() || null,
-      serving_label: result.serving_label,
-      serving_grams: result.serving_grams,
-      calories: result.calories,
-      protein: result.protein,
-      carbs: result.carbs,
-      fat: result.fat,
-      fiber: result.fiber,
-      sodium: result.sodium,
-      sugar: result.sugar,
+      serving_label: displayResult.serving_label,
+      serving_grams: displayResult.serving_grams,
+      calories: displayResult.calories,
+      protein: displayResult.protein,
+      carbs: displayResult.carbs,
+      fat: displayResult.fat,
+      fiber: displayResult.fiber,
+      sodium: displayResult.sodium,
+      sugar: displayResult.sugar,
       is_pinned: 0,
       is_one_off: saveToLibrary ? 0 : 1,
       source: mode === 'ocr' ? 'ocr' : 'ai_estimate',
@@ -405,6 +468,18 @@ export default function AIAssistantScreen() {
 
               {mode === 'ocr' && (
                 <>
+                  <Text style={styles.label}>
+                    包裝淨重 / 實際克數（選填，留空則自動掃描；掃不到時預設 100g）
+                  </Text>
+                  <TextInput
+                    style={styles.input}
+                    value={ocrNetWeight}
+                    onChangeText={setOcrNetWeight}
+                    placeholder="例如：68 或 500（單位 g / ml）"
+                    placeholderTextColor={colors.textMuted}
+                    keyboardType="decimal-pad"
+                  />
+
                   <Text style={styles.label}>綁定條碼（選填，綁定後下次掃碼秒出）</Text>
                   <TextInput
                     style={styles.input}
@@ -485,10 +560,10 @@ export default function AIAssistantScreen() {
         </Card>
 
         {/* AI 结构化输出确认卡片 */}
-        {result && (
+        {result && displayResult && (
           <Card style={styles.card}>
             <View style={styles.resultTitleRow}>
-              <Text style={styles.resultName}>{result.name_tc}</Text>
+              <Text style={styles.resultName}>{displayResult.name_tc}</Text>
               <View style={styles.aiBadge}>
                 <Text style={styles.aiBadgeText}>
                   {mode === 'ocr' ? 'OCR' : AI_SCAN_DEPTH_PRESETS[lastUsedDepth].shortLabel}
@@ -497,30 +572,93 @@ export default function AIAssistantScreen() {
               </View>
             </View>
             <Text style={styles.resultMeta}>
-              {result.brand_or_chain ? `${result.brand_or_chain} · ` : ''}
-              {result.serving_label} ({result.serving_grams}g)
+              {displayResult.brand_or_chain ? `${displayResult.brand_or_chain} · ` : ''}
+              {displayResult.serving_label} ({displayResult.serving_grams}
+              {isLiquidUnit ? 'ml' : 'g'})
             </Text>
             <Text style={styles.noteText}>{result.confidence_note}</Text>
 
+            {/* 實際克數 / 容量換算器（針對香港常見「每 100g」營養標籤即時換算） */}
+            <View
+              style={[
+                styles.weightAdjustBox,
+                isOcr100gFallback && styles.weightAdjustBoxHighlight,
+              ]}
+            >
+              <View style={styles.weightAdjustHeader}>
+                <Text style={styles.weightAdjustTitle}>
+                  實際克數 / 容量（{isLiquidUnit ? 'ml' : 'g'}）
+                </Text>
+                <Text
+                  style={[
+                    styles.weightAdjustHint,
+                    isOcr100gFallback && { color: colors.accent },
+                  ]}
+                >
+                  {mode === 'ocr'
+                    ? isOcr100gFallback
+                      ? '未掃到淨重 · 預設 100g，填入即換算'
+                      : `已識別 ${result.serving_grams}${isLiquidUnit ? 'ml' : 'g'} · 可微調`
+                    : '修改克數即時按比例換算'}
+                </Text>
+              </View>
+              <View style={styles.weightInputRow}>
+                <TextInput
+                  style={styles.weightInput}
+                  value={adjustedGrams}
+                  onChangeText={setAdjustedGrams}
+                  placeholder={String(result.serving_grams)}
+                  placeholderTextColor={colors.textMuted}
+                  keyboardType="decimal-pad"
+                />
+                <Text style={styles.weightUnitText}>{isLiquidUnit ? 'ml' : 'g'}</Text>
+              </View>
+              <View style={styles.quickGramRow}>
+                {QUICK_GRAM_PRESETS.map((g) => {
+                  const active = Math.abs(displayResult.serving_grams - g) < 0.05;
+                  return (
+                    <Pressable
+                      key={g}
+                      style={[styles.quickGramChip, active && styles.quickGramChipActive]}
+                      onPress={() => {
+                        hapticSelection();
+                        setAdjustedGrams(String(g));
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.quickGramText,
+                          active && styles.quickGramTextActive,
+                        ]}
+                      >
+                        {g}
+                        {isLiquidUnit ? 'ml' : 'g'}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
             <View style={styles.nutritionBox}>
-              <Text style={styles.kcalBig}>{result.calories} kcal</Text>
+              <Text style={styles.kcalBig}>{displayResult.calories} kcal</Text>
               <View style={styles.macroGrid}>
-                <Text style={styles.macroTag}>蛋白 {result.protein}g</Text>
-                <Text style={styles.macroTag}>碳水 {result.carbs}g</Text>
-                <Text style={styles.macroTag}>脂肪 {result.fat}g</Text>
-                <Text style={styles.macroTag}>纖維 {result.fiber}g</Text>
+                <Text style={styles.macroTag}>蛋白 {displayResult.protein}g</Text>
+                <Text style={styles.macroTag}>碳水 {displayResult.carbs}g</Text>
+                <Text style={styles.macroTag}>脂肪 {displayResult.fat}g</Text>
+                <Text style={styles.macroTag}>纖維 {displayResult.fiber}g</Text>
                 <Text
                   style={[
                     styles.macroTag,
-                    result.sodium >= 1000 && {
+                    displayResult.sodium >= 1000 && {
                       backgroundColor: colors.dangerBg,
                       color: colors.danger,
                     },
                   ]}
                 >
-                  鈉 {result.sodium}mg
+                  鈉 {displayResult.sodium}mg
                 </Text>
-                <Text style={styles.macroTag}>糖 {result.sugar}g</Text>
+                <Text style={styles.macroTag}>糖 {displayResult.sugar}g</Text>
               </View>
             </View>
 
@@ -779,6 +917,84 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 12,
       color: colors.textMuted,
       lineHeight: 18,
+    },
+    weightAdjustBox: {
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: Radius.md,
+      padding: 10,
+      gap: 8,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+    },
+    weightAdjustBoxHighlight: {
+      backgroundColor: colors.accentLight,
+      borderColor: colors.accentBorder,
+    },
+    weightAdjustHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 6,
+    },
+    weightAdjustTitle: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    weightAdjustHint: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.primaryDark,
+      flexShrink: 1,
+      textAlign: 'right',
+    },
+    weightInputRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    weightInput: {
+      flex: 1,
+      height: 40,
+      borderRadius: Radius.sm,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 12,
+      fontSize: 15,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    weightUnitText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.textSecondary,
+      minWidth: 24,
+    },
+    quickGramRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    quickGramChip: {
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: Radius.full,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.borderSubtle,
+    },
+    quickGramChipActive: {
+      backgroundColor: colors.primaryLight,
+      borderColor: colors.primary,
+    },
+    quickGramText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.textSecondary,
+    },
+    quickGramTextActive: {
+      color: colors.primaryDark,
     },
     nutritionBox: {
       backgroundColor: colors.surfaceMuted,
