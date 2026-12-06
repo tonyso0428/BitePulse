@@ -20,8 +20,10 @@ import {
   getWorkoutLogsByDate,
   updateFoodLogQuantity,
   updateUserProfile,
+  upsertHealthConnectWorkoutLog,
 } from '@/src/db/database';
 import { scheduleAutoCloudSync } from '@/src/services/cloudSync';
+import { syncHealthConnectToday } from '@/src/services/healthConnect';
 import { scaleNutrition } from '@/src/services/tdee';
 import {
   AppLanguage,
@@ -40,6 +42,16 @@ import {
 } from '@/src/types/models';
 import { formatDateISO, shiftDateISO } from '@/src/utils/date';
 import { getLocalizedFoodName } from '@/src/i18n';
+
+export interface WatchSyncOutcome {
+  ok: boolean;
+  status: 'inserted' | 'updated' | 'unchanged' | 'no_data' | 'unsupported';
+  stepsToday: number;
+  caloriesBurned: number;
+  prevSteps?: number;
+  prevCalories?: number;
+  message: string;
+}
 
 interface AppState {
   isReady: boolean;
@@ -76,6 +88,7 @@ interface AppState {
     durationMin: number | null;
     caloriesBurned: number;
   }) => Promise<void>;
+  syncWatchWorkout: (options?: { silent?: boolean }) => Promise<WatchSyncOutcome>;
   removeWorkoutLog: (id: string) => Promise<void>;
 
   logWeight: (weightKg: number, bodyFatPct?: number | null, note?: string | null) => Promise<void>;
@@ -213,6 +226,69 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     await get().refreshDayData(targetDate);
     scheduleAutoCloudSync(get().profile);
+  },
+
+  syncWatchWorkout: async (options) => {
+    const silent = options?.silent ?? false;
+    const res = await syncHealthConnectToday({ silent });
+
+    if (!res.supported) {
+      return {
+        ok: false,
+        status: 'unsupported',
+        stepsToday: 0,
+        caloriesBurned: 0,
+        message: res.message,
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const today = formatDateISO();
+
+    if (res.stepsToday === 0 && res.activeCaloriesKcal === 0) {
+      const updatedProfile = await updateUserProfile({
+        health_auto_sync_enabled: 1,
+        health_last_sync_at: nowIso,
+      });
+      set({ profile: updatedProfile });
+      return {
+        ok: true,
+        status: 'no_data',
+        stepsToday: 0,
+        caloriesBurned: 0,
+        message: res.message,
+      };
+    }
+
+    const upsert = await upsertHealthConnectWorkoutLog({
+      logDate: today,
+      stepsToday: res.stepsToday,
+      caloriesBurned: res.activeCaloriesKcal,
+    });
+
+    const updatedProfile = await updateUserProfile({
+      health_auto_sync_enabled: 1,
+      health_last_sync_at: nowIso,
+    });
+    set({ profile: updatedProfile });
+
+    if (get().selectedDate === today) {
+      await get().refreshDayData(today);
+    }
+
+    if (upsert.status !== 'unchanged') {
+      scheduleAutoCloudSync(updatedProfile);
+    }
+
+    return {
+      ok: true,
+      status: upsert.status,
+      stepsToday: upsert.stepsToday,
+      caloriesBurned: upsert.caloriesBurned,
+      prevSteps: upsert.prevSteps,
+      prevCalories: upsert.prevCalories,
+      message: res.message,
+    };
   },
 
   removeWorkoutLog: async (id: string) => {

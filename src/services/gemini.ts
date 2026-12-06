@@ -105,6 +105,13 @@ function parseFoodResult(rawText: string | null | undefined): AIFoodEstimateResu
   };
 }
 
+const GEMINI_CONSERVATIVE_RULE = [
+  '【減脂保守／悲觀偏高估算原則（約 85 分位，寧高勿低）】：',
+  '- 當份量、烹調用油或醬汁存在合理區間時（例如 600–750 kcal），切勿取樂觀下限或中位數，請取區間偏高約第 80–85 百分位數值（例如約 725–735 kcal）。',
+  '- 充分計入港式／中式外食的隱形用油、濃汁、肥肉／雞皮與偏大飯麵份量；熱量、脂肪、碳水、鈉與糖採保守偏高估算，蛋白質保持客觀寫實、不虛高。',
+  '- 保持 Atwater 能量合理性（protein×4 + carbs×4 + fat×9 ≈ calories），並在 confidence_note 簡短標註「已按保守偏高估算（約 85 分位）」。',
+].join('\n');
+
 /**
  * 1. 拍照识别餐食（强制结构化返回完整 4+3 共 7 项营养）
  */
@@ -118,7 +125,7 @@ export async function analyzeMealPhoto(params: {
   const prompt = [
     '你是一位熟悉香港茶餐廳、連鎖快餐、便利店與亞洲飲食的專業營養師。',
     '請識別這張餐點照片中的食物與份量，並估算整份餐點的完整「4+3」營養數據（熱量 kcal、蛋白質 g、碳水 g、脂肪 g、膳食纖維 g、鈉 mg、糖 g）。',
-    '請務必考慮中餐/港式外食常見的醬汁、烹調用油與高鈉特徵，切勿低估鈉含量。',
+    GEMINI_CONSERVATIVE_RULE,
     params.userHint?.trim() ? `用戶補充說明：${params.userHint.trim()}` : '',
     '只返回符合 Schema 的純 JSON。',
   ]
@@ -210,9 +217,10 @@ export async function estimateRestaurantDish(params: {
   const client = createClient(params.apiKey);
   const prompt = [
     '你是一位熟悉香港本地連鎖餐廳（麥當勞 HK、大快活、大家樂、美心MX、譚仔三哥、譚仔、薩莉亞 HK、吉野家 HK、7-Eleven、OK便利店、茶餐廳）的專業營養師。',
-    `請根據以下用戶輸入的菜品名稱，合理估算一份標準份量的完整「4+3」7 項營養數據：`,
+    `請根據以下用戶輸入的菜品名稱，估算一份標準份量的完整「4+3」7 項營養數據：`,
     `菜品：${params.dishQuery.trim()}`,
-    '若用戶有備註「走汁 / 少飯 / 走甜 / 走皮 / 不飲湯」等調整，請相應下調熱量、碳水、脂肪、鈉或糖分。',
+    GEMINI_CONSERVATIVE_RULE,
+    '若用戶有備註「走汁 / 少飯 / 走甜 / 走皮 / 不飲湯」等調整，請在保守基準上按實際減少量相應下調數值。',
     '只返回符合 Schema 的純 JSON。',
   ].join('\n');
 

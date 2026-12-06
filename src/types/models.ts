@@ -74,6 +74,8 @@ export interface UserProfile {
   cloud_username: string | null;
   cloud_auth_token: string | null;
   cloud_last_sync_at: string | null;
+  health_auto_sync_enabled: number; // 0 | 1
+  health_last_sync_at: string | null;
   updated_at: string;
 }
 
