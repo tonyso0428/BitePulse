@@ -11,6 +11,10 @@ on:
         description: '可選：本次更新說明'
         required: false
         default: '優化體驗與修復已知問題'
+      architectures:
+        description: '目標 CPU 架構（預設 arm64-v8a 適用所有現代 Android 手機，編譯提速 3-4 倍且 APK 減半）'
+        required: false
+        default: 'arm64-v8a'
 
 permissions:
   contents: write
@@ -18,7 +22,7 @@ permissions:
 jobs:
   build-android-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -61,7 +65,11 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease
+          ./gradlew assembleRelease \
+            -PreactNativeArchitectures="${{ inputs.architectures || 'arm64-v8a' }}" \
+            --build-cache \
+            --parallel \
+            --no-daemon
 
       - name: Upload BitePulse APK
         uses: actions/upload-artifact@v4
