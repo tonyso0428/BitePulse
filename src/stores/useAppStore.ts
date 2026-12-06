@@ -22,6 +22,7 @@ import {
   updateUserProfile,
   upsertHealthConnectWorkoutLog,
 } from '@/src/db/database';
+import { AIScanDepth } from '@/src/services/ai';
 import { scheduleAutoCloudSync } from '@/src/services/cloudSync';
 import { syncHealthConnectToday } from '@/src/services/healthConnect';
 import { scaleNutrition } from '@/src/services/tdee';
@@ -57,6 +58,7 @@ interface AppState {
   isReady: boolean;
   selectedDate: string;
   selectedMealType: MealType;
+  aiScanDepth: AIScanDepth;
   profile: UserProfile | null;
   foodLogs: FoodLog[];
   workoutLogs: WorkoutLog[];
@@ -69,6 +71,7 @@ interface AppState {
   setSelectedDate: (date: string) => Promise<void>;
   shiftSelectedDate: (deltaDays: number) => Promise<void>;
   setSelectedMealType: (meal: MealType) => void;
+  setAiScanDepth: (depth: AIScanDepth) => void;
   refreshDayData: (date?: string) => Promise<void>;
 
   logFoodItem: (params: {
@@ -106,6 +109,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   isReady: false,
   selectedDate: formatDateISO(),
   selectedMealType: 'lunch',
+  aiScanDepth: 'balanced',
   profile: null,
   foodLogs: [],
   workoutLogs: [],
@@ -153,6 +157,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setSelectedMealType: (meal: MealType) => {
     set({ selectedMealType: meal });
+  },
+
+  setAiScanDepth: (depth: AIScanDepth) => {
+    set({ aiScanDepth: depth });
   },
 
   refreshDayData: async (date?: string) => {
