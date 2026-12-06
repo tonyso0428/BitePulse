@@ -20,6 +20,7 @@ export interface AIFoodEstimateResult {
   sodium: number;
   sugar: number;
   confidence_note: string;
+  ocr_basis_is_100g?: boolean;
 }
 
 const FOOD_NUTRITION_JSON_SCHEMA = {
@@ -44,6 +45,10 @@ const FOOD_NUTRITION_JSON_SCHEMA = {
     confidence_note: {
       type: 'string',
       description: 'Brief note on estimation assumptions (e.g. sauce/oil/portion) in Traditional Chinese',
+    },
+    ocr_basis_is_100g: {
+      type: 'boolean',
+      description: 'For nutrition label OCR: true if only per-100g/100ml was found and no net weight or serving size was visible',
     },
   },
   required: [
@@ -102,6 +107,8 @@ function parseFoodResult(rawText: string | null | undefined): AIFoodEstimateResu
     sodium: Math.round(num(parsed.sodium, 0)),
     sugar: num(parsed.sugar, 0),
     confidence_note: String(parsed.confidence_note || 'AI 估算結果，建議按實際份量微調'),
+    ocr_basis_is_100g:
+      typeof parsed.ocr_basis_is_100g === 'boolean' ? parsed.ocr_basis_is_100g : undefined,
   };
 }
 
@@ -170,12 +177,14 @@ export async function ocrNutritionLabel(params: {
   const client = createClient(params.apiKey);
   const prompt = [
     '你是一位精準的食品包裝營養成分表 OCR 解析助手（熟悉香港、日本、台灣與歐美營養標籤）。',
-    '請仔細讀取圖片中的營養成分表（Nutrition Facts / 栄養成分表示），提取產品名稱、品牌、每份規格（serving_label 與 serving_grams）及「每份」的 7 項營養數據。',
-    '注意換算規則：',
-    '- 若標籤只列出「每 100g / 100ml」且有標示整包淨重，請以每份或整包計算並清楚寫在 serving_label；若無淨重則以 serving_grams=100, serving_label="100g"。',
+    '請仔細讀取圖片中的營養成分表（Nutrition Facts / 栄養成分表示），同時務必掃描包裝上任何位置印有的「淨重 / Net Weight / 內容量 / 容量 (g/ml)」或「每份食用份量 (Serving Size)」。',
+    '換算優先順序：',
+    '1. 若用戶補充資訊中已指定實際克數／容量（例如 68g / 500ml），請一律按該克數由每 100g/ml 精準換算 7 項數據，並設 serving_grams 為該數字、ocr_basis_is_100g = false。',
+    '2. 否則，若包裝上能讀到淨重或每份重量（例如 65g、330ml），即使營養表只印「每 100g / 100ml」，亦請自動乘以（實際克數 ÷ 100）輸出整份／整包 7 項營養，設 serving_grams 為偵測到的數字、ocr_basis_is_100g = false，並在 confidence_note 註明「已自動識別淨重 Xg 並換算」。',
+    '3. 若圖片中完全找不到淨重或每份重量、僅有每 100g/100ml 數據，才以 serving_grams = 100、serving_label = "100g"（液體用 "100ml"）、ocr_basis_is_100g = true 輸出，並在 confidence_note 註明「未掃到包裝淨重，暫按每 100g/ml 輸出」。',
     '- 若日本標籤標示「食塩相当量 (g)」，請按 1g 食鹽 = 393mg 鈉精準換算為 sodium (mg)。',
     '- 若熱量單位為 kJ（千焦），請除以 4.184 換算為 kcal。',
-    params.productHint?.trim() ? `用戶補充品名或條碼：${params.productHint.trim()}` : '',
+    params.productHint?.trim() ? `用戶補充資訊：${params.productHint.trim()}` : '',
     '只返回符合 Schema 的純 JSON。',
   ]
     .filter(Boolean)
