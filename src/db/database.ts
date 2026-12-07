@@ -228,6 +228,9 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
   if (!profileCols.some((c) => c.name === 'health_last_sync_at')) {
     await db.execAsync(`ALTER TABLE user_profile ADD COLUMN health_last_sync_at TEXT`);
   }
+  if (!profileCols.some((c) => c.name === 'dietary_exclusions')) {
+    await db.execAsync(`ALTER TABLE user_profile ADD COLUMN dietary_exclusions TEXT`);
+  }
 
   // 将旧默认模型 qwen-vl-max 平滑升级为 qwen3.8-flash
   await db.runAsync(
@@ -419,7 +422,8 @@ export async function updateUserProfile(
       ai_provider = ?, ai_api_key = ?, ai_base_url = ?, ai_model = ?,
       has_onboarded = ?, cloud_sync_url = ?, cloud_username = ?,
       cloud_auth_token = ?, cloud_last_sync_at = ?,
-      health_auto_sync_enabled = ?, health_last_sync_at = ?, updated_at = ?
+      health_auto_sync_enabled = ?, health_last_sync_at = ?,
+      dietary_exclusions = ?, updated_at = ?
     WHERE id = 1`,
     [
       merged.nickname || 'BitePulse 用戶',
@@ -447,6 +451,7 @@ export async function updateUserProfile(
       merged.cloud_last_sync_at ?? null,
       merged.health_auto_sync_enabled ?? 0,
       merged.health_last_sync_at ?? null,
+      merged.dietary_exclusions ?? null,
       merged.updated_at,
     ]
   );
@@ -1009,6 +1014,23 @@ export async function updateFoodLogQuantity(
       round1(row.sugar),
       id,
     ]
+  );
+}
+
+export async function updateFoodLogMealType(id: string, mealType: MealType): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('UPDATE food_logs SET meal_type = ? WHERE id = ?', [mealType, id]);
+}
+
+export async function getRecommendationPoolFoods(maxCalories: number): Promise<FoodItem[]> {
+  const db = await getDatabase();
+  const cap = Math.max(150, Math.round(maxCalories));
+  return db.getAllAsync<FoodItem>(
+    `SELECT * FROM foods
+     WHERE is_one_off = 0 AND calories >= 35 AND calories <= ?
+     ORDER BY (protein * 100.0 / MAX(calories, 1)) DESC, is_pinned DESC, use_count DESC
+     LIMIT 320`,
+    [cap]
   );
 }
 

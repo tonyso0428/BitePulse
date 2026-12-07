@@ -5,6 +5,7 @@ import {
   Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
+  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,6 +19,7 @@ import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { CalorieRing } from '@/src/components/CalorieRing';
 import { Card } from '@/src/components/Card';
+import { RemainingCalorieModal } from '@/src/components/RemainingCalorieModal';
 import { WeekStrip } from '@/src/components/WeekStrip';
 import { getCheckedInDatesInRange } from '@/src/db/database';
 import { calculateDailyTargets, sumNutrition } from '@/src/services/tdee';
@@ -36,6 +38,52 @@ const MEAL_ICONS: Record<MealType, keyof typeof Ionicons.glyphMap> = {
   dinner: 'moon-outline',
   snack: 'cafe-outline',
 };
+
+function DragHandle({
+  entry,
+  color,
+  onDragStart,
+  onDragMove,
+  onDragEnd,
+}: {
+  entry: FoodLog;
+  color: string;
+  onDragStart: (entry: FoodLog, pageY: number) => void;
+  onDragMove: (pageY: number) => void;
+  onDragEnd: (entry: FoodLog, pageY: number) => void;
+}) {
+  const callbacksRef = useRef({ entry, onDragStart, onDragMove, onDragEnd });
+  callbacksRef.current = { entry, onDragStart, onDragMove, onDragEnd };
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: (e) => {
+        callbacksRef.current.onDragStart(callbacksRef.current.entry, e.nativeEvent.pageY);
+      },
+      onPanResponderMove: (e) => {
+        callbacksRef.current.onDragMove(e.nativeEvent.pageY);
+      },
+      onPanResponderRelease: (e) => {
+        callbacksRef.current.onDragEnd(callbacksRef.current.entry, e.nativeEvent.pageY);
+      },
+      onPanResponderTerminate: (e) => {
+        callbacksRef.current.onDragEnd(callbacksRef.current.entry, e.nativeEvent.pageY);
+      },
+    })
+  ).current;
+
+  return (
+    <View
+      {...panResponder.panHandlers}
+      style={{ paddingRight: 8, paddingVertical: 8, justifyContent: 'center' }}
+    >
+      <Ionicons name="reorder-two-outline" size={19} color={color} />
+    </View>
+  );
+}
 
 export default function TodayScreen() {
   const { t } = useTranslation();
@@ -57,10 +105,21 @@ export default function TodayScreen() {
   const saveMealAsPreset = useAppStore((s) => s.saveMealAsPreset);
   const removeFoodLog = useAppStore((s) => s.removeFoodLog);
   const editFoodLogQuantity = useAppStore((s) => s.editFoodLogQuantity);
+  const moveFoodLogMeal = useAppStore((s) => s.moveFoodLogMeal);
 
   const [showQuickFoodModal, setShowQuickFoodModal] = useState(false);
+  const [showRecommendModal, setShowRecommendModal] = useState(false);
   const [editingLog, setEditingLog] = useState<FoodLog | null>(null);
   const [editQtyStr, setEditQtyStr] = useState('1');
+  const [editMealType, setEditMealType] = useState<MealType>('lunch');
+
+  // 跨餐次拖動移動狀態
+  const [draggingLog, setDraggingLog] = useState<FoodLog | null>(null);
+  const [dragY, setDragY] = useState(0);
+  const [hoverMeal, setHoverMeal] = useState<MealType | null>(null);
+  const mealCardRefs = useRef<Partial<Record<MealType, React.ComponentRef<typeof View> | null>>>({});
+  const mealBoundsRef = useRef<Partial<Record<MealType, { top: number; bottom: number }>>>({});
+  const hoverMealRef = useRef<MealType | null>(null);
   const [macroPage, setMacroPage] = useState<0 | 1>(0);
   const [macroPagerWidth, setMacroPagerWidth] = useState(0);
   const macroScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -115,6 +174,60 @@ export default function TodayScreen() {
       hapticLight();
     }
     await addWater(delta);
+  };
+
+  const resolveMealAtPageY = (pageY: number): MealType | null => {
+    for (const meal of MEAL_ORDER) {
+      const box = mealBoundsRef.current[meal];
+      if (box && pageY >= box.top - 12 && pageY <= box.bottom + 12) {
+        return meal;
+      }
+    }
+    return null;
+  };
+
+  const handleDragStart = (entry: FoodLog, pageY: number) => {
+    hapticMedium();
+    mealBoundsRef.current = {};
+    for (const meal of MEAL_ORDER) {
+      const node = mealCardRefs.current[meal];
+      if (node && typeof node.measureInWindow === 'function') {
+        node.measureInWindow((_x, y, _w, h) => {
+          if (h > 0) {
+            mealBoundsRef.current[meal] = { top: y, bottom: y + h };
+          }
+        });
+      }
+    }
+    hoverMealRef.current = entry.meal_type;
+    setDraggingLog(entry);
+    setDragY(pageY);
+    setHoverMeal(entry.meal_type);
+  };
+
+  const handleDragMove = (pageY: number) => {
+    setDragY(pageY);
+    const hit = resolveMealAtPageY(pageY);
+    if (hit && hit !== hoverMealRef.current) {
+      hoverMealRef.current = hit;
+      setHoverMeal(hit);
+      hapticSelection();
+    } else if (!hit && hoverMealRef.current !== null) {
+      hoverMealRef.current = null;
+      setHoverMeal(null);
+    }
+  };
+
+  const handleDragEnd = async (entry: FoodLog, pageY: number) => {
+    const targetMeal = resolveMealAtPageY(pageY) ?? hoverMealRef.current;
+    setDraggingLog(null);
+    setHoverMeal(null);
+    hoverMealRef.current = null;
+
+    if (targetMeal && targetMeal !== entry.meal_type) {
+      await moveFoodLogMeal(entry.id, targetMeal);
+      hapticSuccess();
+    }
   };
 
   const handleCopyYesterday = async (meal: MealType) => {
@@ -228,7 +341,11 @@ export default function TodayScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        scrollEnabled={draggingLog === null}
+      >
         {/* 頂部品牌列 + 回今天按鈕 + 連續打卡徽章 */}
         <View style={styles.headerRow}>
           <View style={styles.brandLeft}>
@@ -454,6 +571,28 @@ export default function TodayScreen() {
           </Pressable>
         </View>
 
+        {/* 「剩餘熱量吃什麼？」0 延遲智能推薦橫幅 */}
+        <Pressable
+          style={({ pressed }) => [styles.recommendBanner, pressed && styles.btnPressed]}
+          onPress={() => {
+            hapticLight();
+            setShowRecommendModal(true);
+          }}
+        >
+          <View style={styles.recommendIconCircle}>
+            <Ionicons name="sparkles" size={16} color={colors.primaryDark} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.recommendTitle}>剩餘熱量吃什麼？</Text>
+            <Text style={styles.recommendSub} numberOfLines={1}>
+              {targets.calories - consumed.calories >= 150
+                ? `還剩 ${Math.round(targets.calories - consumed.calories)} kcal · 依忌口／過敏自動推薦高蛋白外食`
+                : '點此查看低卡高蛋白輕食推薦（支援過敏原過濾）'}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={colors.primaryDark} />
+        </Pressable>
+
         {/* 並排微型 Bento 雙卡：飲水 + 動態代謝/體重 */}
         <View style={styles.bentoPairRow}>
           <Card style={styles.bentoHalfCard} padded={false}>
@@ -536,19 +675,35 @@ export default function TodayScreen() {
           </Pressable>
         </View>
 
-        {/* 今日餐次時間軸（支援摺疊展開） */}
+        {/* 今日餐次時間軸（支援摺疊展開 + 拖動跨餐次移動） */}
         <View style={styles.sectionHeadingRow}>
           <Text style={styles.sectionHeading}>{t('today.mealsTitle')}</Text>
-          <Text style={styles.sectionHeadingSub}>{foodLogs.length} 筆記錄</Text>
+          <Text style={styles.sectionHeadingSub}>
+            {foodLogs.length} 筆記錄 · 按住 ≡ 可拖動換餐
+          </Text>
         </View>
 
         {MEAL_ORDER.map((meal) => {
           const mealLogs = foodLogs.filter((item) => item.meal_type === meal);
           const mealCalories = mealLogs.reduce((sum, item) => sum + item.calories, 0);
           const isCollapsed = collapsedMeals[meal];
+          const isDropTarget =
+            draggingLog !== null && hoverMeal === meal && draggingLog.meal_type !== meal;
 
           return (
-            <Card key={meal} style={styles.mealCard}>
+            <View
+              key={meal}
+              ref={(node) => {
+                mealCardRefs.current[meal] = node;
+              }}
+              collapsable={false}
+            >
+              <Card
+                style={[
+                  styles.mealCard,
+                  isDropTarget && styles.mealCardDropTarget,
+                ]}
+              >
               <View style={styles.mealHeader}>
                 <Pressable
                   style={styles.mealHeaderLeft}
@@ -560,11 +715,17 @@ export default function TodayScreen() {
                   <View>
                     <View style={styles.mealTitleLine}>
                       <Text style={styles.mealTitle}>{t(`meals.${meal}`)}</Text>
-                      <Ionicons
-                        name={isCollapsed ? 'chevron-forward' : 'chevron-down'}
-                        size={14}
-                        color={colors.textMuted}
-                      />
+                      {isDropTarget ? (
+                        <View style={styles.dropTargetPill}>
+                          <Text style={styles.dropTargetPillText}>放開移至此餐</Text>
+                        </View>
+                      ) : (
+                        <Ionicons
+                          name={isCollapsed ? 'chevron-forward' : 'chevron-down'}
+                          size={14}
+                          color={colors.textMuted}
+                        />
+                      )}
                     </View>
                     <Text style={styles.mealCalories}>
                       {Math.round(mealCalories)} kcal · {mealLogs.length} 項
@@ -607,47 +768,96 @@ export default function TodayScreen() {
                   {mealLogs.length === 0 ? (
                     <Text style={styles.emptyMealText}>{t('today.emptyMeal')}</Text>
                   ) : (
-                    mealLogs.map((entry) => (
-                      <View key={entry.id} style={styles.logItemRow}>
-                        <Pressable
-                          style={styles.logItemInfo}
-                          onPress={() => {
-                            hapticLight();
-                            setEditingLog(entry);
-                            setEditQtyStr(String(entry.quantity));
-                          }}
+                    mealLogs.map((entry) => {
+                      const isBeingDragged = draggingLog?.id === entry.id;
+                      return (
+                        <View
+                          key={entry.id}
+                          style={[
+                            styles.logItemRow,
+                            isBeingDragged && { opacity: 0.35 },
+                          ]}
                         >
-                          <Text style={styles.logItemName}>{entry.food_name_snapshot}</Text>
-                          <Text style={styles.logItemMeta}>
-                            {entry.brand_snapshot ? `${entry.brand_snapshot} · ` : ''}
-                            {entry.quantity}{' '}
-                            {entry.unit_mode === 'serving' ? entry.serving_label : 'g'} · 鈉{' '}
-                            {Math.round(entry.sodium)}mg（點擊改份量）
-                          </Text>
-                        </Pressable>
-                        <View style={styles.logItemRight}>
-                          <Text style={styles.logItemKcal}>
-                            {Math.round(entry.calories)} kcal
-                          </Text>
+                          <DragHandle
+                            entry={entry}
+                            color={colors.textMuted}
+                            onDragStart={handleDragStart}
+                            onDragMove={handleDragMove}
+                            onDragEnd={handleDragEnd}
+                          />
                           <Pressable
+                            style={styles.logItemInfo}
                             onPress={() => {
-                              hapticMedium();
-                              removeFoodLog(entry.id);
+                              hapticLight();
+                              setEditingLog(entry);
+                              setEditQtyStr(String(entry.quantity));
+                              setEditMealType(entry.meal_type);
                             }}
-                            hitSlop={8}
                           >
-                            <Ionicons name="trash-outline" size={16} color={colors.textMuted} />
+                            <Text style={styles.logItemName}>{entry.food_name_snapshot}</Text>
+                            <Text style={styles.logItemMeta}>
+                              {entry.brand_snapshot ? `${entry.brand_snapshot} · ` : ''}
+                              {entry.quantity}{' '}
+                              {entry.unit_mode === 'serving' ? entry.serving_label : 'g'} · 鈉{' '}
+                              {Math.round(entry.sodium)}mg
+                            </Text>
                           </Pressable>
+                          <View style={styles.logItemRight}>
+                            <Text style={styles.logItemKcal}>
+                              {Math.round(entry.calories)} kcal
+                            </Text>
+                            <Pressable
+                              onPress={() => {
+                                hapticMedium();
+                                removeFoodLog(entry.id);
+                              }}
+                              hitSlop={8}
+                            >
+                              <Ionicons name="trash-outline" size={16} color={colors.textMuted} />
+                            </Pressable>
+                          </View>
                         </View>
-                      </View>
-                    ))
+                      );
+                    })
                   )}
                 </>
               )}
-            </Card>
+              </Card>
+            </View>
           );
         })}
       </ScrollView>
+
+      {/* 拖動中的懸浮預覽卡片 */}
+      {draggingLog && (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.floatingDragCard,
+            { top: Math.max(48, dragY - 34) },
+          ]}
+        >
+          <Ionicons name="reorder-two-outline" size={18} color={colors.primaryDark} />
+          <Text style={styles.floatingDragName} numberOfLines={1}>
+            {draggingLog.food_name_snapshot}
+          </Text>
+          <View style={styles.floatingDragBadge}>
+            <Text style={styles.floatingDragBadgeText}>
+              {hoverMeal && hoverMeal !== draggingLog.meal_type
+                ? `→ ${t(`meals.${hoverMeal}`)}`
+                : `${Math.round(draggingLog.calories)} kcal`}
+            </Text>
+          </View>
+        </View>
+      )}
+
+      {/* 「剩餘熱量吃什麼？」智能推薦彈窗 */}
+      <RemainingCalorieModal
+        visible={showRecommendModal}
+        remainingCalories={Math.max(0, targets.calories - consumed.calories)}
+        remainingProtein={Math.max(0, targets.protein - consumed.protein)}
+        onClose={() => setShowRecommendModal(false)}
+      />
 
       {/* 微調已記飲食份量彈窗 */}
       <Modal
@@ -745,17 +955,48 @@ export default function TodayScreen() {
                   ))}
                 </View>
 
+                <Text style={styles.editMealLabel}>所屬餐次（也可直接按住 ≡ 拖動換餐）</Text>
+                <View style={styles.editQtyPresets}>
+                  {MEAL_ORDER.map((m) => {
+                    const active = editMealType === m;
+                    return (
+                      <Pressable
+                        key={m}
+                        style={[styles.editQtyPill, active && styles.editQtyPillActive]}
+                        onPress={() => {
+                          hapticSelection();
+                          setEditMealType(m);
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.editQtyPillText,
+                            active && styles.editQtyPillTextActive,
+                          ]}
+                        >
+                          {t(`meals.${m}`)}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
                 <Pressable
                   style={styles.editQtySaveBtn}
                   onPress={async () => {
                     const num = Number(editQtyStr);
                     if (!Number.isFinite(num) || num <= 0) return;
-                    await editFoodLogQuantity(editingLog.id, num);
+                    if (Math.abs(num - editingLog.quantity) > 0.001) {
+                      await editFoodLogQuantity(editingLog.id, num);
+                    }
+                    if (editMealType !== editingLog.meal_type) {
+                      await moveFoodLogMeal(editingLog.id, editMealType);
+                    }
                     hapticSuccess();
                     setEditingLog(null);
                   }}
                 >
-                  <Text style={styles.editQtySaveText}>儲存份量修改</Text>
+                  <Text style={styles.editQtySaveText}>儲存修改</Text>
                 </Pressable>
               </>
             )}
@@ -1542,5 +1783,94 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 15,
       fontWeight: '800',
       color: colors.textInverse,
+    },
+    editMealLabel: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textSecondary,
+      marginBottom: 8,
+    },
+    recommendBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      backgroundColor: colors.primaryLight,
+      borderRadius: Radius.lg,
+      borderWidth: 1,
+      borderColor: colors.primary,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      marginBottom: Spacing.md,
+    },
+    recommendIconCircle: {
+      width: 32,
+      height: 32,
+      borderRadius: Radius.full,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    recommendTitle: {
+      fontSize: 13,
+      fontWeight: '800',
+      color: colors.primaryDark,
+    },
+    recommendSub: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textSecondary,
+      marginTop: 1,
+    },
+    mealCardDropTarget: {
+      borderWidth: 2,
+      borderColor: colors.primary,
+      backgroundColor: colors.primaryLight,
+    },
+    dropTargetPill: {
+      backgroundColor: colors.primary,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: Radius.full,
+    },
+    dropTargetPillText: {
+      fontSize: 10,
+      fontWeight: '800',
+      color: colors.textInverse,
+    },
+    floatingDragCard: {
+      position: 'absolute',
+      left: 20,
+      right: 20,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: colors.surface,
+      borderRadius: Radius.lg,
+      borderWidth: 1.5,
+      borderColor: colors.primary,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      elevation: 10,
+      shadowColor: '#000',
+      shadowOpacity: 0.25,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: 4 },
+    },
+    floatingDragName: {
+      flex: 1,
+      fontSize: 14,
+      fontWeight: '800',
+      color: colors.textPrimary,
+    },
+    floatingDragBadge: {
+      backgroundColor: colors.primaryLight,
+      paddingHorizontal: 9,
+      paddingVertical: 3,
+      borderRadius: Radius.full,
+    },
+    floatingDragBadgeText: {
+      fontSize: 12,
+      fontWeight: '800',
+      color: colors.primaryDark,
     },
   });

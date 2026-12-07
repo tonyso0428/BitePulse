@@ -18,6 +18,7 @@ import {
   getWaterTotalByDate,
   getWeightLogs,
   getWorkoutLogsByDate,
+  updateFoodLogMealType,
   updateFoodLogQuantity,
   updateUserProfile,
   upsertHealthConnectWorkoutLog,
@@ -84,6 +85,7 @@ interface AppState {
   }) => Promise<void>;
   removeFoodLog: (id: string) => Promise<void>;
   editFoodLogQuantity: (id: string, newQuantity: number) => Promise<void>;
+  moveFoodLogMeal: (id: string, mealType: MealType) => Promise<void>;
 
   logWorkout: (params: {
     name: string;
@@ -218,6 +220,12 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   editFoodLogQuantity: async (id: string, newQuantity: number) => {
     await updateFoodLogQuantity(id, newQuantity);
+    await get().refreshDayData();
+    scheduleAutoCloudSync(get().profile);
+  },
+
+  moveFoodLogMeal: async (id: string, mealType: MealType) => {
+    await updateFoodLogMealType(id, mealType);
     await get().refreshDayData();
     scheduleAutoCloudSync(get().profile);
   },

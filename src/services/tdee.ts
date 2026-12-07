@@ -271,3 +271,133 @@ export function calculateAdaptiveTDEE(params: {
     reason: `基於近 ${spanDays} 天體重趨勢（${weightDeltaKg >= 0 ? '+' : ''}${weightDeltaKg} kg）與 ${loggedFoodDays} 天真實攝取反推`,
   };
 }
+
+export interface GoalProgressForecast {
+  startWeightKg: number;
+  currentWeightKg: number;
+  targetWeightKg: number;
+  movedKg: number;
+  remainingKg: number;
+  progressRatio: number; // 0 ~ 1
+  isAchieved: boolean;
+  isCutDirection: boolean;
+  weeklyRateKg: number | null; // 正值代表朝目標推進的每週速率
+  estimatedDays: number | null;
+  estimatedDateStr: string | null;
+  basisNote: string;
+}
+
+/**
+ * 計算減脂 / 增肌進度條與預計達標日期
+ */
+export function calculateGoalProgressForecast(params: {
+  profile: UserProfile;
+  weightTrend: WeightTrendPoint[];
+  tdee: number;
+  avgDailyCalories?: number;
+  loggedDays?: number;
+}): GoalProgressForecast {
+  const { profile, weightTrend, tdee, avgDailyCalories, loggedDays = 0 } = params;
+  const targetWeightKg = profile.target_weight_kg;
+  const currentWeightKg =
+    weightTrend.length > 0
+      ? weightTrend[weightTrend.length - 1].moving_avg_7d
+      : profile.current_weight_kg;
+  const startWeightKg =
+    weightTrend.length > 0 ? weightTrend[0].weight_kg : profile.current_weight_kg;
+
+  const isCutDirection = targetWeightKg <= startWeightKg;
+  const totalDistance = Math.abs(startWeightKg - targetWeightKg);
+  const rawRemaining = isCutDirection
+    ? currentWeightKg - targetWeightKg
+    : targetWeightKg - currentWeightKg;
+  const isAchieved = rawRemaining <= 0.1;
+  const remainingKg = Math.max(0, Math.round(rawRemaining * 10) / 10);
+  const movedKg = Math.round(
+    (isCutDirection ? startWeightKg - currentWeightKg : currentWeightKg - startWeightKg) * 10
+  ) / 10;
+
+  const progressRatio = isAchieved
+    ? 1
+    : totalDistance > 0.1
+    ? Math.max(0, Math.min(1, movedKg / totalDistance))
+    : 0;
+
+  if (isAchieved) {
+    return {
+      startWeightKg: Math.round(startWeightKg * 10) / 10,
+      currentWeightKg: Math.round(currentWeightKg * 10) / 10,
+      targetWeightKg: Math.round(targetWeightKg * 10) / 10,
+      movedKg,
+      remainingKg: 0,
+      progressRatio: 1,
+      isAchieved: true,
+      isCutDirection,
+      weeklyRateKg: null,
+      estimatedDays: 0,
+      estimatedDateStr: null,
+      basisNote: '恭喜！目前 7 日均線體重已達成設定目標。',
+    };
+  }
+
+  let dailyProgressKg = 0;
+  let basisNote = '';
+
+  // 優先使用近 14~28 天真實體重趨勢速度
+  const recent = weightTrend.slice(-21);
+  if (recent.length >= 3) {
+    const first = recent[0];
+    const last = recent[recent.length - 1];
+    const spanDays = Math.round(
+      (new Date(last.log_date).getTime() - new Date(first.log_date).getTime()) /
+        (24 * 60 * 60 * 1000)
+    );
+    if (spanDays >= 5) {
+      const signedDelta = isCutDirection
+        ? first.moving_avg_7d - last.moving_avg_7d
+        : last.moving_avg_7d - first.moving_avg_7d;
+      if (signedDelta > 0.05) {
+        dailyProgressKg = Math.min(0.22, signedDelta / spanDays); // 安全上限每週 ~1.5kg
+        basisNote = `依近 ${spanDays} 天真實體重趨勢推算（約 ${(dailyProgressKg * 7).toFixed(2)} kg/週）`;
+      }
+    }
+  }
+
+  // 次選：依近期平均熱量缺口 / 盈餘推算（1 kg 脂肪 ≈ 7700 kcal）
+  if (dailyProgressKg <= 0 && avgDailyCalories && avgDailyCalories > 0 && loggedDays >= 2) {
+    const dailyImbalance = isCutDirection ? tdee - avgDailyCalories : avgDailyCalories - tdee;
+    if (dailyImbalance >= 80) {
+      dailyProgressKg = Math.min(0.18, dailyImbalance / 7700);
+      basisNote = `依近 ${loggedDays} 天平均熱量${isCutDirection ? '缺口' : '盈餘'} ${Math.round(dailyImbalance)} kcal/日推算`;
+    }
+  }
+
+  // 保底：使用計劃基準熱量缺口推算理論預期
+  if (dailyProgressKg <= 0) {
+    const plannedDaily = isCutDirection ? Math.min(450, Math.round(tdee * 0.16)) : 250;
+    dailyProgressKg = Math.max(0.03, plannedDaily / 7700);
+    basisNote = `依設定目標節奏（約 ${(dailyProgressKg * 7).toFixed(2)} kg/週）估算，持續記錄體重將自動校準`;
+  }
+
+  const estimatedDays = Math.max(1, Math.min(540, Math.round(remainingKg / dailyProgressKg)));
+  const targetDate = new Date(Date.now() + estimatedDays * 24 * 60 * 60 * 1000);
+  const y = targetDate.getFullYear();
+  const m = targetDate.getMonth() + 1;
+  const d = targetDate.getDate();
+  const estimatedDateStr = `${y} 年 ${m} 月 ${d} 日`;
+
+  return {
+    startWeightKg: Math.round(startWeightKg * 10) / 10,
+    currentWeightKg: Math.round(currentWeightKg * 10) / 10,
+    targetWeightKg: Math.round(targetWeightKg * 10) / 10,
+    movedKg,
+    remainingKg,
+    progressRatio,
+    isAchieved: false,
+    isCutDirection,
+    weeklyRateKg: Math.round(dailyProgressKg * 7 * 100) / 100,
+    estimatedDays,
+    estimatedDateStr,
+    basisNote,
+  };
+}
