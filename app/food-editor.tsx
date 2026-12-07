@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -42,7 +43,7 @@ export default function FoodEditorScreen() {
   const [sugar, setSugar] = useState('');
   const [isOneOff, setIsOneOff] = useState(false);
 
-  const handleSave = async () => {
+  const doSave = async (sodiumVal: number, sugarVal: number) => {
     const cleanName = name.trim();
     if (!cleanName) return;
 
@@ -61,14 +62,40 @@ export default function FoodEditorScreen() {
       carbs: Number(carbs) || 0,
       fat: Number(fat) || 0,
       fiber: Number(fiber) || 0,
-      sodium: Number(sodium) || 0,
-      sugar: Number(sugar) || 0,
+      sodium: sodiumVal,
+      sugar: sugarVal,
       is_pinned: 0,
       is_one_off: isOneOff ? 1 : 0,
       source: 'custom',
     });
 
     router.back();
+  };
+
+  const handleSave = async () => {
+    const cleanName = name.trim();
+    if (!cleanName) return;
+
+    const sodiumVal = Number(sodium) || 0;
+    const sugarVal = Number(sugar) || 0;
+
+    // 防呆提醒：若糖 > 150g 且鈉 < 100mg，極大機率是不小心把「鈉 (mg)」與「糖 (g)」填反
+    if (sugarVal > 150 && sodiumVal < 100) {
+      Alert.alert(
+        '數值防呆提醒',
+        `偵測到「糖」填了 ${sugarVal}g 而「鈉」只有 ${sodiumVal}mg，是否不小心把「鈉 (mg)」與「糖 (g)」填反了？`,
+        [
+          { text: '維持原樣儲存', style: 'cancel', onPress: () => doSave(sodiumVal, sugarVal) },
+          {
+            text: '一鍵對調並儲存',
+            onPress: () => doSave(sugarVal, sodiumVal),
+          },
+        ]
+      );
+      return;
+    }
+
+    await doSave(sodiumVal, sugarVal);
   };
 
   return (
