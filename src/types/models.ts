@@ -76,6 +76,7 @@ export interface UserProfile {
   cloud_last_sync_at: string | null;
   health_auto_sync_enabled: number; // 0 | 1
   health_last_sync_at: string | null;
+  dietary_exclusions: string | null; // JSON: { presetIds: string[], customKeywords: string[] }
   updated_at: string;
 }
 

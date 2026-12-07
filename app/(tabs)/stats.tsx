@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
+import { CalorieBarChart } from '@/src/components/CalorieBarChart';
 import { Card } from '@/src/components/Card';
 import { WeightTrendChart } from '@/src/components/WeightTrendChart';
 import { DateRangeStats, getDateRangeStats } from '@/src/db/database';
@@ -21,6 +22,7 @@ import { exportRecordsToExcel } from '@/src/services/excelExport';
 import {
   calculateAdaptiveTDEE,
   calculateDailyTargets,
+  calculateGoalProgressForecast,
   calculateWeightMovingAverage,
 } from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
@@ -112,6 +114,17 @@ export default function StatsScreen() {
       formulaTdee: targets.tdee,
     });
   }, [adaptiveIntakeRows, trendPoints, targets]);
+
+  const goalForecast = useMemo(() => {
+    if (!profile || !targets) return null;
+    return calculateGoalProgressForecast({
+      profile,
+      weightTrend: trendPoints,
+      tdee: adaptiveTdee?.ready ? adaptiveTdee.estimatedTdee : targets.tdee,
+      avgDailyCalories: rangeStats?.avgCalories,
+      loggedDays: rangeStats?.loggedDays ?? 0,
+    });
+  }, [profile, targets, trendPoints, adaptiveTdee, rangeStats]);
 
   useEffect(() => {
     loadRangeStats();
@@ -228,6 +241,68 @@ export default function StatsScreen() {
           </Card>
         </View>
 
+        {/* 減脂 / 增肌進度條 + 預計達標日期預測卡 */}
+        {goalForecast && (
+          <Card style={styles.sectionCard}>
+            <View style={styles.adaptiveHeader}>
+              <Text style={styles.cardTitle}>
+                {goalForecast.isCutDirection ? '🎯 減脂進度與達標預測' : '🎯 體重目標進度預測'}
+              </Text>
+              <View style={styles.adaptiveBadge}>
+                <Text style={styles.adaptiveBadgeText}>
+                  {goalForecast.isAchieved
+                    ? '已達標 🎉'
+                    : `${Math.round(goalForecast.progressRatio * 100)}%`}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.goalProgressRow}>
+              <Text style={styles.goalProgressLabel}>起點 {goalForecast.startWeightKg} kg</Text>
+              <Text style={styles.goalProgressCurrent}>
+                目前 {goalForecast.currentWeightKg} kg
+              </Text>
+              <Text style={styles.goalProgressLabel}>目標 {goalForecast.targetWeightKg} kg</Text>
+            </View>
+
+            <View style={styles.goalProgressTrack}>
+              <View
+                style={[
+                  styles.goalProgressFill,
+                  { width: `${Math.max(4, Math.round(goalForecast.progressRatio * 100))}%` },
+                ]}
+              />
+            </View>
+
+            {goalForecast.isAchieved ? (
+              <Text style={styles.goalForecastHighlight}>{goalForecast.basisNote}</Text>
+            ) : (
+              <>
+                <View style={styles.goalForecastStats}>
+                  <View style={styles.goalStatBox}>
+                    <Text style={styles.statTileLabel}>
+                      {goalForecast.isCutDirection ? '累計已減 / 剩餘' : '累計已增 / 剩餘'}
+                    </Text>
+                    <Text style={styles.goalStatValue}>
+                      {goalForecast.movedKg >= 0 ? `${goalForecast.movedKg}` : '0'} kg / 還差{' '}
+                      {goalForecast.remainingKg} kg
+                    </Text>
+                  </View>
+                  <View style={[styles.goalStatBox, { alignItems: 'flex-end' }]}>
+                    <Text style={styles.statTileLabel}>預計達標日期</Text>
+                    <Text style={[styles.goalStatValue, { color: colors.primaryDark }]}>
+                      {goalForecast.estimatedDateStr}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={styles.emptyText}>
+                  約剩 {goalForecast.estimatedDays} 天 · {goalForecast.basisNote}
+                </Text>
+              </>
+            )}
+          </Card>
+        )}
+
         {/* 自适应真实 TDEE 卡片（对标 MacroFactor） */}
         {adaptiveTdee && (
           <Card style={styles.sectionCard}>
@@ -300,6 +375,15 @@ export default function StatsScreen() {
                 placeholderTextColor={colors.textMuted}
               />
             </View>
+          )}
+
+          {rangeStats && targets && (
+            <CalorieBarChart
+              dailyBreakdown={rangeStats.dailyBreakdown}
+              startDate={startDate}
+              endDate={endDate}
+              targetCalories={targets.base_calories}
+            />
           )}
 
           {rangeStats && (
@@ -689,6 +773,55 @@ const createStyles = (colors: ThemeColors) =>
       flex: 1,
       fontSize: 12,
       lineHeight: 18,
+      fontWeight: '700',
+      color: colors.primaryDark,
+    },
+    goalProgressRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 6,
+    },
+    goalProgressLabel: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    goalProgressCurrent: {
+      fontSize: 13,
+      fontWeight: '800',
+      color: colors.primaryDark,
+    },
+    goalProgressTrack: {
+      height: 10,
+      borderRadius: Radius.full,
+      backgroundColor: colors.surfaceMuted,
+      overflow: 'hidden',
+      marginBottom: 10,
+    },
+    goalProgressFill: {
+      height: '100%',
+      borderRadius: Radius.full,
+      backgroundColor: colors.primary,
+    },
+    goalForecastStats: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 6,
+      gap: 8,
+    },
+    goalStatBox: {
+      flex: 1,
+    },
+    goalStatValue: {
+      fontSize: 14,
+      fontWeight: '800',
+      color: colors.textPrimary,
+      marginTop: 2,
+    },
+    goalForecastHighlight: {
+      fontSize: 13,
       fontWeight: '700',
       color: colors.primaryDark,
     },
