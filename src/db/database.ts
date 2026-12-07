@@ -1022,6 +1022,43 @@ export async function updateFoodLogMealType(id: string, mealType: MealType): Pro
   await db.runAsync('UPDATE food_logs SET meal_type = ? WHERE id = ?', [mealType, id]);
 }
 
+export async function updateFoodLogDetails(
+  id: string,
+  patch: {
+    quantity: number;
+    meal_type: MealType;
+    calories: number;
+    protein: number;
+    carbs: number;
+    fat: number;
+    fiber: number;
+    sodium: number;
+    sugar: number;
+  }
+): Promise<void> {
+  const db = await getDatabase();
+  const round1 = (v: number) => Math.max(0, Math.round(v * 10) / 10);
+  await db.runAsync(
+    `UPDATE food_logs
+     SET quantity = ?, meal_type = ?,
+         calories = ?, protein = ?, carbs = ?, fat = ?,
+         fiber = ?, sodium = ?, sugar = ?
+     WHERE id = ?`,
+    [
+      Math.max(0.01, Math.round(patch.quantity * 100) / 100),
+      patch.meal_type,
+      Math.max(0, Math.round(patch.calories)),
+      round1(patch.protein),
+      round1(patch.carbs),
+      round1(patch.fat),
+      round1(patch.fiber),
+      Math.max(0, Math.round(patch.sodium)),
+      round1(patch.sugar),
+      id,
+    ]
+  );
+}
+
 export async function getRecommendationPoolFoods(maxCalories: number): Promise<FoodItem[]> {
   const db = await getDatabase();
   const cap = Math.max(150, Math.round(maxCalories));

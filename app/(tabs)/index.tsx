@@ -104,7 +104,7 @@ export default function TodayScreen() {
   const copyYesterdayMeal = useAppStore((s) => s.copyYesterdayMeal);
   const saveMealAsPreset = useAppStore((s) => s.saveMealAsPreset);
   const removeFoodLog = useAppStore((s) => s.removeFoodLog);
-  const editFoodLogQuantity = useAppStore((s) => s.editFoodLogQuantity);
+  const editFoodLogDetails = useAppStore((s) => s.editFoodLogDetails);
   const moveFoodLogMeal = useAppStore((s) => s.moveFoodLogMeal);
 
   const [showQuickFoodModal, setShowQuickFoodModal] = useState(false);
@@ -112,6 +112,16 @@ export default function TodayScreen() {
   const [editingLog, setEditingLog] = useState<FoodLog | null>(null);
   const [editQtyStr, setEditQtyStr] = useState('1');
   const [editMealType, setEditMealType] = useState<MealType>('lunch');
+  const [showNutritionEdit, setShowNutritionEdit] = useState(false);
+  const [editNutrients, setEditNutrients] = useState({
+    calories: '',
+    protein: '',
+    carbs: '',
+    fat: '',
+    fiber: '',
+    sodium: '',
+    sugar: '',
+  });
 
   // 跨餐次拖動移動狀態
   const [draggingLog, setDraggingLog] = useState<FoodLog | null>(null);
@@ -165,6 +175,37 @@ export default function TodayScreen() {
   const waterRatio = Math.min(1, waterTotalMl / waterGoal);
   const latestWeight =
     weightLogs.length > 0 ? weightLogs[weightLogs.length - 1].weight_kg : profile.current_weight_kg;
+
+  const openEditLogModal = (entry: FoodLog) => {
+    hapticLight();
+    setEditingLog(entry);
+    setEditQtyStr(String(entry.quantity));
+    setEditMealType(entry.meal_type);
+    setShowNutritionEdit(false);
+    setEditNutrients({
+      calories: String(Math.round(entry.calories)),
+      protein: String(entry.protein),
+      carbs: String(entry.carbs),
+      fat: String(entry.fat),
+      fiber: String(entry.fiber),
+      sodium: String(Math.round(entry.sodium)),
+      sugar: String(entry.sugar),
+    });
+  };
+
+  const syncNutrientsForQty = (entry: FoodLog, nextQty: number) => {
+    const factor = nextQty / Math.max(0.01, entry.quantity);
+    const r1 = (v: number) => String(Math.round(v * factor * 10) / 10);
+    setEditNutrients({
+      calories: String(Math.round(entry.calories * factor)),
+      protein: r1(entry.protein),
+      carbs: r1(entry.carbs),
+      fat: r1(entry.fat),
+      fiber: r1(entry.fiber),
+      sodium: String(Math.round(entry.sodium * factor)),
+      sugar: r1(entry.sugar),
+    });
+  };
 
   const handleWaterDelta = async (delta: number) => {
     const nextTotal = Math.max(0, waterTotalMl + delta);
@@ -787,12 +828,7 @@ export default function TodayScreen() {
                           />
                           <Pressable
                             style={styles.logItemInfo}
-                            onPress={() => {
-                              hapticLight();
-                              setEditingLog(entry);
-                              setEditQtyStr(String(entry.quantity));
-                              setEditMealType(entry.meal_type);
-                            }}
+                            onPress={() => openEditLogModal(entry)}
                           >
                             <Text style={styles.logItemName}>{entry.food_name_snapshot}</Text>
                             <Text style={styles.logItemMeta}>
@@ -859,7 +895,7 @@ export default function TodayScreen() {
         onClose={() => setShowRecommendModal(false)}
       />
 
-      {/* 微調已記飲食份量彈窗 */}
+      {/* 飲食記錄詳情與份量／營養微調彈窗 */}
       <Modal
         visible={editingLog !== null}
         transparent
@@ -869,27 +905,89 @@ export default function TodayScreen() {
         <Pressable style={styles.quickModalBackdrop} onPress={() => setEditingLog(null)}>
           <Pressable style={styles.quickModalCard} onPress={() => {}}>
             {editingLog && (
-              <>
+              <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 560 }}>
                 <View style={styles.quickModalHeader}>
-                  <Text style={styles.quickModalTitle} numberOfLines={1}>
-                    調整份量 · {editingLog.food_name_snapshot}
-                  </Text>
+                  <View style={{ flex: 1, paddingRight: 8 }}>
+                    <Text style={styles.quickModalTitle} numberOfLines={2}>
+                      {editingLog.food_name_snapshot}
+                    </Text>
+                    <Text style={styles.editSubMeta}>
+                      {editingLog.brand_snapshot ? `${editingLog.brand_snapshot} · ` : ''}
+                      {editingLog.unit_mode === 'serving'
+                        ? `${editingLog.serving_label} (${editingLog.serving_grams}g)`
+                        : '按克數 (g)'}
+                    </Text>
+                  </View>
                   <Pressable onPress={() => setEditingLog(null)} hitSlop={8}>
                     <Ionicons name="close" size={20} color={colors.textSecondary} />
                   </Pressable>
                 </View>
 
-                <Text style={styles.editQtyHint}>
-                  單位：{editingLog.unit_mode === 'serving' ? editingLog.serving_label : '克 (g)'} ·
-                  調整後約{' '}
-                  {Math.round(
-                    editingLog.calories *
-                      ((Math.max(0.1, Number(editQtyStr) || 0) || editingLog.quantity) /
-                        Math.max(0.01, editingLog.quantity))
-                  )}{' '}
-                  kcal
-                </Text>
+                {/* 完整 4+3 營養成分表（隨份量與編輯即時連動） */}
+                <View style={styles.detailNutriCard}>
+                  <View style={styles.detailKcalRow}>
+                    <Text style={styles.detailKcalLabel}>總熱量</Text>
+                    <Text style={styles.detailKcalVal}>
+                      {Math.round(Number(editNutrients.calories) || 0)} kcal
+                    </Text>
+                  </View>
+                  <View style={styles.detailMacroGrid}>
+                    <View style={styles.detailMacroCell}>
+                      <Text style={styles.detailMacroLabel}>蛋白質</Text>
+                      <Text style={[styles.detailMacroVal, { color: colors.protein }]}>
+                        {editNutrients.protein || '0'}g
+                      </Text>
+                    </View>
+                    <View style={styles.detailMacroCell}>
+                      <Text style={styles.detailMacroLabel}>碳水</Text>
+                      <Text style={[styles.detailMacroVal, { color: colors.carbs }]}>
+                        {editNutrients.carbs || '0'}g
+                      </Text>
+                    </View>
+                    <View style={styles.detailMacroCell}>
+                      <Text style={styles.detailMacroLabel}>脂肪</Text>
+                      <Text style={[styles.detailMacroVal, { color: colors.fat }]}>
+                        {editNutrients.fat || '0'}g
+                      </Text>
+                    </View>
+                    <View style={styles.detailMacroCell}>
+                      <Text style={styles.detailMacroLabel}>膳食纖維</Text>
+                      <Text style={[styles.detailMacroVal, { color: colors.fiber }]}>
+                        {editNutrients.fiber || '0'}g
+                      </Text>
+                    </View>
+                    <View style={styles.detailMacroCell}>
+                      <Text style={styles.detailMacroLabel}>鈉</Text>
+                      <Text
+                        style={[
+                          styles.detailMacroVal,
+                          (Number(editNutrients.sodium) || 0) >= 1200
+                            ? { color: colors.danger }
+                            : { color: colors.sodium },
+                        ]}
+                      >
+                        {Math.round(Number(editNutrients.sodium) || 0)}mg
+                      </Text>
+                    </View>
+                    <View style={styles.detailMacroCell}>
+                      <Text style={styles.detailMacroLabel}>糖</Text>
+                      <Text
+                        style={[
+                          styles.detailMacroVal,
+                          (Number(editNutrients.sugar) || 0) >= 50
+                            ? { color: colors.danger }
+                            : { color: colors.sugar },
+                        ]}
+                      >
+                        {editNutrients.sugar || '0'}g
+                      </Text>
+                    </View>
+                  </View>
+                </View>
 
+                <Text style={styles.editMealLabel}>
+                  份量（{editingLog.unit_mode === 'serving' ? editingLog.serving_label : '克 g'}）
+                </Text>
                 <View style={styles.editQtyRow}>
                   <Pressable
                     style={styles.editQtyStepBtn}
@@ -902,6 +1000,7 @@ export default function TodayScreen() {
                         Math.round((cur - step) * 10) / 10
                       );
                       setEditQtyStr(String(next));
+                      syncNutrientsForQty(editingLog, next);
                     }}
                   >
                     <Ionicons name="remove" size={20} color={colors.textPrimary} />
@@ -910,7 +1009,13 @@ export default function TodayScreen() {
                     style={styles.editQtyInput}
                     keyboardType="decimal-pad"
                     value={editQtyStr}
-                    onChangeText={setEditQtyStr}
+                    onChangeText={(txt) => {
+                      setEditQtyStr(txt);
+                      const parsed = Number(txt);
+                      if (Number.isFinite(parsed) && parsed > 0) {
+                        syncNutrientsForQty(editingLog, parsed);
+                      }
+                    }}
                   />
                   <Pressable
                     style={styles.editQtyStepBtn}
@@ -920,6 +1025,7 @@ export default function TodayScreen() {
                       const cur = Number(editQtyStr) || editingLog.quantity;
                       const next = Math.round((cur + step) * 10) / 10;
                       setEditQtyStr(String(next));
+                      syncNutrientsForQty(editingLog, next);
                     }}
                   >
                     <Ionicons name="add" size={20} color={colors.textPrimary} />
@@ -940,6 +1046,7 @@ export default function TodayScreen() {
                       onPress={() => {
                         hapticSelection();
                         setEditQtyStr(String(val));
+                        syncNutrientsForQty(editingLog, val);
                       }}
                     >
                       <Text
@@ -981,24 +1088,76 @@ export default function TodayScreen() {
                   })}
                 </View>
 
+                {/* 可展開手動修正 7 項營養數值（修正誤填的糖／鈉等異常值） */}
+                <Pressable
+                  style={styles.nutriEditToggle}
+                  onPress={() => {
+                    hapticSelection();
+                    setShowNutritionEdit((v) => !v);
+                  }}
+                >
+                  <Ionicons name="create-outline" size={15} color={colors.primaryDark} />
+                  <Text style={styles.nutriEditToggleText}>
+                    {showNutritionEdit ? '收合營養數值編輯' : '手動修正 7 項營養數值（如修改鈉／糖）'}
+                  </Text>
+                  <Ionicons
+                    name={showNutritionEdit ? 'chevron-up' : 'chevron-down'}
+                    size={15}
+                    color={colors.textMuted}
+                  />
+                </Pressable>
+
+                {showNutritionEdit && (
+                  <View style={styles.nutriEditGrid}>
+                    {(
+                      [
+                        { key: 'calories', label: '熱量 (kcal)' },
+                        { key: 'protein', label: '蛋白 (g)' },
+                        { key: 'carbs', label: '碳水 (g)' },
+                        { key: 'fat', label: '脂肪 (g)' },
+                        { key: 'fiber', label: '纖維 (g)' },
+                        { key: 'sodium', label: '鈉 (mg)' },
+                        { key: 'sugar', label: '糖 (g)' },
+                      ] as const
+                    ).map((field) => (
+                      <View key={field.key} style={styles.nutriEditCell}>
+                        <Text style={styles.nutriEditLabel}>{field.label}</Text>
+                        <TextInput
+                          style={styles.nutriEditInput}
+                          keyboardType="decimal-pad"
+                          value={editNutrients[field.key]}
+                          onChangeText={(val) =>
+                            setEditNutrients((prev) => ({ ...prev, [field.key]: val }))
+                          }
+                        />
+                      </View>
+                    ))}
+                  </View>
+                )}
+
                 <Pressable
                   style={styles.editQtySaveBtn}
                   onPress={async () => {
                     const num = Number(editQtyStr);
                     if (!Number.isFinite(num) || num <= 0) return;
-                    if (Math.abs(num - editingLog.quantity) > 0.001) {
-                      await editFoodLogQuantity(editingLog.id, num);
-                    }
-                    if (editMealType !== editingLog.meal_type) {
-                      await moveFoodLogMeal(editingLog.id, editMealType);
-                    }
+                    await editFoodLogDetails(editingLog.id, {
+                      quantity: num,
+                      meal_type: editMealType,
+                      calories: Number(editNutrients.calories) || 0,
+                      protein: Number(editNutrients.protein) || 0,
+                      carbs: Number(editNutrients.carbs) || 0,
+                      fat: Number(editNutrients.fat) || 0,
+                      fiber: Number(editNutrients.fiber) || 0,
+                      sodium: Number(editNutrients.sodium) || 0,
+                      sugar: Number(editNutrients.sugar) || 0,
+                    });
                     hapticSuccess();
                     setEditingLog(null);
                   }}
                 >
                   <Text style={styles.editQtySaveText}>儲存修改</Text>
                 </Pressable>
-              </>
+              </ScrollView>
             )}
           </Pressable>
         </Pressable>
@@ -1872,5 +2031,100 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 12,
       fontWeight: '800',
       color: colors.primaryDark,
+    },
+    editSubMeta: {
+      fontSize: 11,
+      color: colors.textMuted,
+      marginTop: 2,
+    },
+    detailNutriCard: {
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: Radius.md,
+      padding: 12,
+      marginBottom: 14,
+      gap: 10,
+    },
+    detailKcalRow: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      borderBottomWidth: 1,
+      borderBottomColor: colors.borderSubtle,
+      paddingBottom: 8,
+    },
+    detailKcalLabel: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textSecondary,
+    },
+    detailKcalVal: {
+      fontSize: 20,
+      fontWeight: '800',
+      color: colors.primaryDark,
+      fontVariant: ['tabular-nums'],
+    },
+    detailMacroGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      rowGap: 10,
+    },
+    detailMacroCell: {
+      width: '33.33%',
+      alignItems: 'center',
+      gap: 2,
+    },
+    detailMacroLabel: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    detailMacroVal: {
+      fontSize: 14,
+      fontWeight: '800',
+      fontVariant: ['tabular-nums'],
+    },
+    nutriEditToggle: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: Radius.md,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      marginBottom: 12,
+      gap: 6,
+    },
+    nutriEditToggleText: {
+      flex: 1,
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.primaryDark,
+    },
+    nutriEditGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginBottom: 14,
+    },
+    nutriEditCell: {
+      width: '30.5%',
+      gap: 4,
+    },
+    nutriEditLabel: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
+    nutriEditInput: {
+      height: 36,
+      borderRadius: Radius.sm,
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 8,
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.textPrimary,
+      textAlign: 'center',
     },
   });
