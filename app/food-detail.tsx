@@ -26,6 +26,7 @@ import {
   getOrderModifierGroups,
   OrderModifierGroup,
 } from '@/src/services/orderModifiers';
+import { isSuspectedSodiumSugarSwap } from '@/src/domain/nutrition';
 import { scaleNutrition } from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
@@ -111,10 +112,21 @@ export default function FoodDetailScreen() {
     return scaleNutrition(food, parsedQty, unitMode);
   }, [food, parsedQty, unitMode]);
 
+  const servingMultiplier = useMemo(() => {
+    if (!food) return 1;
+    if (unitMode === 'serving') return parsedQty;
+    return food.serving_grams > 0 ? parsedQty / food.serving_grams : 1;
+  }, [food, parsedQty, unitMode]);
+
   const adjusted = useMemo(() => {
     if (!basePreview) return null;
-    return applyOrderModifiers(basePreview, modifierGroups, selectedModifierIds);
-  }, [basePreview, modifierGroups, selectedModifierIds]);
+    return applyOrderModifiers(
+      basePreview,
+      modifierGroups,
+      selectedModifierIds,
+      servingMultiplier
+    );
+  }, [basePreview, modifierGroups, selectedModifierIds, servingMultiplier]);
 
   const preview = adjusted?.nutrition ?? basePreview;
 
@@ -154,7 +166,7 @@ export default function FoodDetailScreen() {
     await loadFood();
   };
 
-  const handleSaveEdits = async () => {
+  const persistFoodEdits = async (sodiumVal: number, sugarVal: number) => {
     if (!food) return;
     const cleanName = editName.trim() || food.name_tc;
     const updated = await saveCustomFood({
@@ -173,8 +185,8 @@ export default function FoodDetailScreen() {
       carbs: Math.max(0, Number(editCarbs) || 0),
       fat: Math.max(0, Number(editFat) || 0),
       fiber: Math.max(0, Number(editFiber) || 0),
-      sodium: Math.max(0, Number(editSodium) || 0),
-      sugar: Math.max(0, Number(editSugar) || 0),
+      sodium: sodiumVal,
+      sugar: sugarVal,
       is_pinned: food.is_pinned,
       is_one_off: food.is_one_off,
       source: food.source,
@@ -182,7 +194,40 @@ export default function FoodDetailScreen() {
       source_ref: food.source_ref,
     });
     setFood(updated);
+    setEditSodium(String(updated.sodium));
+    setEditSugar(String(updated.sugar));
     setEditing(false);
+  };
+
+  const handleSaveEdits = async () => {
+    if (!food) return;
+    const nextSodium = Math.max(0, Number(editSodium) || 0);
+    const nextSugar = Math.max(0, Number(editSugar) || 0);
+
+    if (isSuspectedSodiumSugarSwap(nextSodium, nextSugar)) {
+      Alert.alert(
+        '偵測到疑似「鈉 / 糖」數值顛倒',
+        `目前輸入為「糖 ${nextSugar}g / 鈉 ${nextSodium}mg」。一般單份食物糖極少超過 150g，是否自動對調為「鈉 ${Math.round(nextSugar)}mg / 糖 ${nextSodium}g」？`,
+        [
+          { text: '取消', style: 'cancel' },
+          {
+            text: '原樣儲存',
+            onPress: () => {
+              persistFoodEdits(nextSodium, nextSugar);
+            },
+          },
+          {
+            text: '自動對調並儲存',
+            onPress: () => {
+              persistFoodEdits(Math.round(nextSugar), nextSodium);
+            },
+          },
+        ]
+      );
+      return;
+    }
+
+    await persistFoodEdits(nextSodium, nextSugar);
   };
 
   const handleDeleteFood = () => {

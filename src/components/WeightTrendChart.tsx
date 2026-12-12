@@ -79,7 +79,7 @@ export function WeightTrendChart({ points, height = 160 }: WeightTrendChartProps
         {/* 每日原始散点 */}
         {visible.map((p, i) => (
           <Circle
-            key={p.log_date}
+            key={p.id || p.log_date}
             cx={getX(i)}
             cy={getY(p.weight_kg)}
             r={3}

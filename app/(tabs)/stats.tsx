@@ -17,6 +17,12 @@ import { CalorieBarChart } from '@/src/components/CalorieBarChart';
 import { Card } from '@/src/components/Card';
 import { WeightTrendChart } from '@/src/components/WeightTrendChart';
 import { DateRangeStats, getDateRangeStats } from '@/src/db/database';
+import {
+  isValidBodyFatPct,
+  MAX_VALID_BODY_FAT_PCT,
+  MIN_VALID_BODY_FAT_PCT,
+} from '@/src/domain/bodyMetrics';
+import { getActiveBmrFormula } from '@/src/domain/metabolism';
 import { generatePeriodCoachingUnified, hasConfiguredAIKey } from '@/src/services/ai';
 import { exportRecordsToExcel } from '@/src/services/excelExport';
 import {
@@ -40,8 +46,10 @@ export default function StatsScreen() {
   const profile = useAppStore((s) => s.profile);
   const weightLogs = useAppStore((s) => s.weightLogs);
   const logWeight = useAppStore((s) => s.logWeight);
+  const removeWeightLog = useAppStore((s) => s.removeWeightLog);
 
   const [weightInput, setWeightInput] = useState('');
+  const [bodyFatInput, setBodyFatInput] = useState('');
 
   // 自定义日期区间状态
   const todayISO = formatDateISO();
@@ -79,17 +87,20 @@ export default function StatsScreen() {
         parts.push('鈉攝取控制理想');
       }
     }
-    if (trendPoints.length >= 2) {
-      const firstAvg = trendPoints[0].moving_avg_7d;
-      const lastAvg = trendPoints[trendPoints.length - 1].moving_avg_7d;
+    const rangeTrend = trendPoints.filter(
+      (pt) => pt.log_date >= startDate && pt.log_date <= endDate
+    );
+    if (rangeTrend.length >= 2) {
+      const firstAvg = rangeTrend[0].moving_avg_7d;
+      const lastAvg = rangeTrend[rangeTrend.length - 1].moving_avg_7d;
       const delta = Math.round((lastAvg - firstAvg) * 10) / 10;
-      if (delta < 0) parts.push(`7 日均線穩步下降 ${Math.abs(delta)} kg`);
-      else if (delta > 0) parts.push(`7 日均線上升 +${delta} kg`);
-      else parts.push('7 日均線保持平穩');
+      if (delta < 0) parts.push(`區間 7 日均線下降 ${Math.abs(delta)} kg`);
+      else if (delta > 0) parts.push(`區間 7 日均線上升 +${delta} kg`);
+      else parts.push('區間 7 日均線保持平穩');
     }
     if (parts.length === 0) return '持續記錄飲食與體重 3 天以上，這裡會自動生成你的本週身體洞察。';
     return `區間洞察：${parts.join('，')}。`;
-  }, [rangeStats, targets, trendPoints]);
+  }, [rangeStats, targets, trendPoints, startDate, endDate]);
 
   const loadRangeStats = useCallback(async () => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
@@ -112,6 +123,7 @@ export default function StatsScreen() {
       dailyIntakeRows: adaptiveIntakeRows,
       weightTrend: trendPoints,
       formulaTdee: targets.tdee,
+      windowEndDate: formatDateISO(),
     });
   }, [adaptiveIntakeRows, trendPoints, targets]);
 
@@ -153,9 +165,45 @@ export default function StatsScreen() {
 
   const handleSaveWeight = async () => {
     const val = Number(weightInput);
-    if (!Number.isFinite(val) || val < 25 || val > 250) return;
-    await logWeight(val);
+    if (!Number.isFinite(val) || val < 25 || val > 250) {
+      Alert.alert('數值無效', '請輸入合理體重（25–250 kg）');
+      return;
+    }
+
+    const rawBf = bodyFatInput.trim();
+    let explicitBf: number | undefined = undefined;
+    if (rawBf !== '') {
+      const parsedBf = Number(rawBf);
+      if (!isValidBodyFatPct(parsedBf)) {
+        Alert.alert(
+          '體脂率數值無效',
+          `請輸入 ${MIN_VALID_BODY_FAT_PCT}% – ${MAX_VALID_BODY_FAT_PCT}% 之間的體脂率，或留空以保留現有體脂設定。`
+        );
+        return;
+      }
+      explicitBf = Math.round(parsedBf * 10) / 10;
+    }
+
+    await logWeight(val, explicitBf);
     setWeightInput('');
+    setBodyFatInput('');
+  };
+
+  const handleDeleteWeightLog = (id: string, logDate: string, weightKg: number) => {
+    Alert.alert(
+      '刪除體重記錄',
+      `確定要刪除 ${logDate}（${weightKg.toFixed(1)} kg）的記錄嗎？`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '刪除',
+          style: 'destructive',
+          onPress: () => {
+            removeWeightLog(id);
+          },
+        },
+      ]
+    );
   };
 
   const handleExportRangeExcel = async () => {
@@ -383,6 +431,7 @@ export default function StatsScreen() {
               startDate={startDate}
               endDate={endDate}
               targetCalories={targets.base_calories}
+              workoutCalorieRatio={profile?.workout_calorie_ratio ?? 0.8}
             />
           )}
 
@@ -463,17 +512,40 @@ export default function StatsScreen() {
           )}
         </Card>
 
-        {/* 快捷录入今日体重 */}
+        {/* 快捷录入今日体重与选填体脂率 */}
         <Card style={styles.sectionCard}>
-          <Text style={styles.cardTitle}>{t('stats.logWeight')}</Text>
-          <View style={styles.inputRow}>
+          <View style={styles.adaptiveHeader}>
+            <Text style={[styles.cardTitle, { marginBottom: 0 }]}>{t('stats.logWeight')}</Text>
+            {profile && (
+              <View style={styles.adaptiveBadge}>
+                <Text style={styles.adaptiveBadgeText}>
+                  {getActiveBmrFormula(profile) === 'katch_mcardle'
+                    ? `✨ 瘦體重公式 (${profile.body_fat_pct}%)`
+                    : '標準 Mifflin 公式'}
+                </Text>
+              </View>
+            )}
+          </View>
+          <View style={[styles.inputRow, { marginTop: Spacing.sm }]}>
             <TextInput
-              style={styles.input}
+              style={[styles.input, { flex: 1.15 }]}
               placeholder={t('stats.weightPlaceholder')}
               placeholderTextColor={colors.textMuted}
               keyboardType="decimal-pad"
               value={weightInput}
               onChangeText={setWeightInput}
+            />
+            <TextInput
+              style={[styles.input, { flex: 1 }]}
+              placeholder={
+                profile && isValidBodyFatPct(profile.body_fat_pct)
+                  ? `體脂% (留空保留 ${profile.body_fat_pct}%)`
+                  : '體脂% (選填)'
+              }
+              placeholderTextColor={colors.textMuted}
+              keyboardType="decimal-pad"
+              value={bodyFatInput}
+              onChangeText={setBodyFatInput}
             />
             <Pressable style={styles.saveBtn} onPress={handleSaveWeight}>
               <Text style={styles.saveBtnText}>{t('stats.saveWeight')}</Text>
@@ -489,10 +561,23 @@ export default function StatsScreen() {
             <Text style={styles.emptyText}>{t('stats.emptyWeight')}</Text>
           ) : (
             [...trendPoints].reverse().slice(0, 14).map((pt) => (
-              <View key={pt.log_date} style={styles.trendRow}>
+              <View key={pt.id || pt.log_date} style={styles.trendRow}>
                 <Text style={styles.trendDate}>{pt.log_date}</Text>
-                <Text style={styles.trendRaw}>{pt.weight_kg.toFixed(1)} kg</Text>
-                <Text style={styles.trendAvg}>7D: {pt.moving_avg_7d.toFixed(2)} kg</Text>
+                <Text style={styles.trendRaw}>
+                  {pt.weight_kg.toFixed(1)} kg
+                  {isValidBodyFatPct(pt.body_fat_pct) ? ` · 體脂 ${pt.body_fat_pct}%` : ''}
+                </Text>
+                <View style={styles.trendRight}>
+                  <Text style={styles.trendAvg}>7D: {pt.moving_avg_7d.toFixed(2)} kg</Text>
+                  {pt.id ? (
+                    <Pressable
+                      hitSlop={8}
+                      onPress={() => handleDeleteWeightLog(pt.id, pt.log_date, pt.weight_kg)}
+                    >
+                      <Ionicons name="trash-outline" size={15} color={colors.textMuted} />
+                    </Pressable>
+                  ) : null}
+                </View>
               </View>
             ))
           )}
@@ -738,10 +823,16 @@ const createStyles = (colors: ThemeColors) =>
     },
     trendRow: {
       flexDirection: 'row',
+      alignItems: 'center',
       justifyContent: 'space-between',
       paddingVertical: 8,
       borderTopWidth: 1,
       borderTopColor: colors.borderSubtle,
+    },
+    trendRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
     },
     trendDate: {
       fontSize: 13,

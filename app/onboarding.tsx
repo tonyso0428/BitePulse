@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -13,6 +14,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Card } from '@/src/components/Card';
+import {
+  isValidBodyFatPct,
+  MAX_VALID_BODY_FAT_PCT,
+  MIN_VALID_BODY_FAT_PCT,
+} from '@/src/domain/bodyMetrics';
 import { calculateDailyTargets } from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
@@ -24,7 +30,8 @@ const ACTIVITY_OPTIONS: Array<{ id: ActivityLevel; label: string; desc: string }
   { id: 'sedentary', label: '久坐辦公', desc: '幾乎不運動，日常步數少' },
   { id: 'light', label: '輕度活動', desc: '每週運動 1–3 次或經常步行' },
   { id: 'moderate', label: '中度活動', desc: '每週規律訓練 3–5 次' },
-  { id: 'active', label: '高強度訓練', desc: '每週訓練 6–7 次或體力工作' },
+  { id: 'active', label: '經常運動', desc: '每週訓練 5–6 次或高日常活動量' },
+  { id: 'very_active', label: '高強度訓練', desc: '每日高強度訓練或體力勞動工作' },
 ];
 
 const GOAL_OPTIONS: Array<{ id: GoalType; label: string; desc: string }> = [
@@ -52,11 +59,23 @@ export default function OnboardingScreen() {
   const [heightCm, setHeightCm] = useState(String(profile?.height_cm ?? 170));
   const [currentWeight, setCurrentWeight] = useState(String(profile?.current_weight_kg ?? 65));
   const [targetWeight, setTargetWeight] = useState(String(profile?.target_weight_kg ?? 60));
+  const [bodyFatStr, setBodyFatStr] = useState(
+    profile?.body_fat_pct !== null && profile?.body_fat_pct !== undefined
+      ? String(profile.body_fat_pct)
+      : ''
+  );
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>(
     profile?.activity_level ?? 'light'
   );
   const [goalType, setGoalType] = useState<GoalType>(profile?.goal_type ?? 'cut');
   const [saving, setSaving] = useState(false);
+
+  const parsedValidBodyFat = useMemo<number | null>(() => {
+    const trimmed = bodyFatStr.trim();
+    if (!trimmed) return null;
+    const num = Number(trimmed);
+    return isValidBodyFatPct(num) ? Math.round(num * 10) / 10 : null;
+  }, [bodyFatStr]);
 
   const previewTargets = useMemo(() => {
     if (!profile) return null;
@@ -71,15 +90,40 @@ export default function OnboardingScreen() {
         height_cm: Math.max(120, Math.min(230, h)),
         current_weight_kg: Math.max(30, Math.min(220, w)),
         target_weight_kg: Math.max(30, Math.min(220, tw)),
+        body_fat_pct: parsedValidBodyFat,
         birth_year: Math.max(1940, Math.min(2015, by)),
         activity_level: activityLevel,
         goal_type: goalType,
       },
       0
     );
-  }, [profile, sex, heightCm, currentWeight, targetWeight, birthYear, activityLevel, goalType]);
+  }, [
+    profile,
+    sex,
+    heightCm,
+    currentWeight,
+    targetWeight,
+    parsedValidBodyFat,
+    birthYear,
+    activityLevel,
+    goalType,
+  ]);
+
+  const validateBodyFatIfPresent = (): boolean => {
+    const trimmed = bodyFatStr.trim();
+    if (!trimmed) return true;
+    if (!isValidBodyFatPct(Number(trimmed))) {
+      Alert.alert(
+        '體脂率數值無效',
+        `請輸入 ${MIN_VALID_BODY_FAT_PCT}% – ${MAX_VALID_BODY_FAT_PCT}% 之間的體脂率，或留空略過。`
+      );
+      return false;
+    }
+    return true;
+  };
 
   const handleFinish = async () => {
+    if (!validateBodyFatIfPresent()) return;
     setSaving(true);
     try {
       const h = Math.max(120, Math.min(230, Number(heightCm) || 170));
@@ -94,11 +138,12 @@ export default function OnboardingScreen() {
         height_cm: h,
         current_weight_kg: w,
         target_weight_kg: tw,
+        body_fat_pct: parsedValidBodyFat,
         activity_level: activityLevel,
         goal_type: goalType,
         has_onboarded: 1,
       });
-      await logWeight(w, null, '初始體重');
+      await logWeight(w, parsedValidBodyFat ?? undefined, '初始體重');
       hapticSuccess();
       router.replace('/(tabs)');
     } finally {
@@ -238,6 +283,18 @@ export default function OnboardingScreen() {
                   placeholder="60"
                   placeholderTextColor={colors.textMuted}
                 />
+
+                <Text style={styles.fieldLabel}>
+                  體脂率 %（選填，啟用 Katch-McArdle 瘦體重精準公式）
+                </Text>
+                <TextInput
+                  style={styles.input}
+                  keyboardType="decimal-pad"
+                  value={bodyFatStr}
+                  onChangeText={setBodyFatStr}
+                  placeholder="例如：18（留空使用標準公式）"
+                  placeholderTextColor={colors.textMuted}
+                />
               </Card>
             </View>
           )}
@@ -295,7 +352,12 @@ export default function OnboardingScreen() {
 
               {previewTargets && (
                 <Card style={styles.previewCard}>
-                  <Text style={styles.previewLabel}>你的專屬每日營養預算</Text>
+                  <Text style={styles.previewLabel}>
+                    你的專屬每日營養預算
+                    {parsedValidBodyFat !== null
+                      ? ` · ✨ Katch-McArdle 瘦體重公式 (${parsedValidBodyFat}%)`
+                      : ''}
+                  </Text>
                   <Text style={styles.previewKcal}>
                     {previewTargets.calories} <Text style={styles.previewUnit}>kcal / 日</Text>
                   </Text>
@@ -329,6 +391,9 @@ export default function OnboardingScreen() {
             disabled={saving}
             onPress={() => {
               hapticLight();
+              if (step === 2 && !validateBodyFatIfPresent()) {
+                return;
+              }
               if (step < 3) {
                 setStep((s) => (s === 1 ? 2 : 3));
               } else {

@@ -10,6 +10,13 @@ export interface DailyCaloriePoint {
   log_date: string;
   calories: number;
   protein: number;
+  workout_calories?: number;
+}
+
+interface ComputedCalorieDay extends DailyCaloriePoint {
+  workoutCalories: number;
+  workoutBonus: number;
+  effectiveTarget: number;
 }
 
 interface CalorieBarChartProps {
@@ -17,6 +24,7 @@ interface CalorieBarChartProps {
   startDate: string;
   endDate: string;
   targetCalories: number;
+  workoutCalorieRatio?: number;
 }
 
 export function CalorieBarChart({
@@ -24,40 +32,49 @@ export function CalorieBarChart({
   startDate,
   endDate,
   targetCalories,
+  workoutCalorieRatio = 0.8,
 }: CalorieBarChartProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [chartWidth, setChartWidth] = useState(300);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
 
-  const days = useMemo<DailyCaloriePoint[]>(() => {
+  const days = useMemo<ComputedCalorieDay[]>(() => {
     const map = new Map<string, DailyCaloriePoint>();
     for (const row of dailyBreakdown) {
       map.set(row.log_date, row);
     }
 
-    const result: DailyCaloriePoint[] = [];
+    const result: ComputedCalorieDay[] = [];
     let cursor = startDate;
     let guard = 0;
     while (cursor <= endDate && guard < 60) {
       const hit = map.get(cursor);
+      const workoutCalories = hit ? Math.max(0, Math.round(hit.workout_calories ?? 0)) : 0;
+      const workoutBonus = Math.round(workoutCalories * workoutCalorieRatio);
       result.push({
         log_date: cursor,
         calories: hit ? Math.round(hit.calories) : 0,
         protein: hit ? Math.round(hit.protein) : 0,
+        workout_calories: workoutCalories,
+        workoutCalories,
+        workoutBonus,
+        effectiveTarget: targetCalories + workoutBonus,
       });
       cursor = shiftDateISO(cursor, 1);
       guard += 1;
     }
 
     return result.length > 14 ? result.slice(-14) : result;
-  }, [dailyBreakdown, startDate, endDate]);
+  }, [dailyBreakdown, startDate, endDate, targetCalories, workoutCalorieRatio]);
 
   const stats = useMemo(() => {
     const logged = days.filter((d) => d.calories > 0);
-    const onTarget = logged.filter((d) => d.calories <= Math.round(targetCalories * 1.03)).length;
+    const onTarget = logged.filter(
+      (d) => d.calories <= Math.round(d.effectiveTarget * 1.03)
+    ).length;
     return { loggedCount: logged.length, onTargetCount: onTarget };
-  }, [days, targetCalories]);
+  }, [days]);
 
   const activeDay = useMemo(() => {
     if (selectedDate) {
@@ -87,7 +104,7 @@ export function CalorieBarChart({
 
   const maxCal = Math.max(
     targetCalories * 1.22,
-    ...days.map((d) => d.calories * 1.12),
+    ...days.map((d) => Math.max(d.calories, d.effectiveTarget) * 1.12),
     1500
   );
 
@@ -95,7 +112,7 @@ export function CalorieBarChart({
   const barW = Math.max(8, Math.min(24, slotW * 0.62));
   const targetY = padTop + innerH * (1 - targetCalories / maxCal);
 
-  const activeDelta = activeDay ? activeDay.calories - targetCalories : 0;
+  const activeDelta = activeDay ? activeDay.calories - activeDay.effectiveTarget : 0;
 
   return (
     <View style={styles.container}>
@@ -135,7 +152,7 @@ export function CalorieBarChart({
             fill={colors.primaryDark}
             textAnchor="end"
           >
-            目標 {targetCalories}
+            基礎目標 {targetCalories}
           </SvgText>
 
           {days.map((d, idx) => {
@@ -143,15 +160,11 @@ export function CalorieBarChart({
             const x = cx - barW / 2;
             const barH = d.calories > 0 ? Math.max(4, (d.calories / maxCal) * innerH) : 3;
             const y = padTop + innerH - barH;
-            const isOver = d.calories > Math.round(targetCalories * 1.03);
+            const isOver = d.calories > Math.round(d.effectiveTarget * 1.03);
             const isSelected = activeDay?.log_date === d.log_date;
 
             const fill =
-              d.calories === 0
-                ? colors.borderSubtle
-                : isOver
-                ? colors.accent
-                : colors.primary;
+              d.calories === 0 ? colors.borderSubtle : isOver ? colors.accent : colors.primary;
 
             const showLabel =
               days.length <= 7 || idx === 0 || idx === days.length - 1 || idx % 2 === 0;
@@ -204,10 +217,14 @@ export function CalorieBarChart({
           <Text style={styles.detailDate}>{activeDay.log_date}</Text>
           {activeDay.calories > 0 ? (
             <Text style={styles.detailText}>
-              {activeDay.calories} kcal · 蛋白 {activeDay.protein}g ·{' '}
+              {activeDay.calories} kcal · 蛋白 {activeDay.protein}g
+              {activeDay.workoutBonus > 0 ? ` · 運動配額 +${activeDay.workoutBonus}` : ''} ·{' '}
               <Text
                 style={{
-                  color: activeDelta > targetCalories * 0.03 ? colors.accent : colors.primaryDark,
+                  color:
+                    activeDelta > activeDay.effectiveTarget * 0.03
+                      ? colors.accent
+                      : colors.primaryDark,
                   fontWeight: '800',
                 }}
               >
@@ -215,7 +232,10 @@ export function CalorieBarChart({
               </Text>
             </Text>
           ) : (
-            <Text style={styles.detailText}>當日尚無飲食記錄</Text>
+            <Text style={styles.detailText}>
+              當日尚無飲食記錄
+              {activeDay.workoutBonus > 0 ? `（運動配額 +${activeDay.workoutBonus} kcal）` : ''}
+            </Text>
           )}
         </View>
       )}
@@ -285,6 +305,7 @@ const createStyles = (colors: ThemeColors) =>
       borderRadius: Radius.sm,
       paddingHorizontal: 10,
       paddingVertical: 6,
+      gap: 6,
     },
     detailDate: {
       fontSize: 11,
@@ -292,6 +313,8 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textPrimary,
     },
     detailText: {
+      flexShrink: 1,
+      textAlign: 'right',
       fontSize: 11,
       fontWeight: '600',
       color: colors.textSecondary,
