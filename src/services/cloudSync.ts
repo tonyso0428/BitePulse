@@ -126,7 +126,7 @@ export async function pushCloudBackup(
   });
   if (!res.ok) throw new Error(await parseWorkerError(res));
   const data = (await res.json()) as { updatedAt: string; recordCount: number };
-  await updateUserProfile({ cloud_last_sync_at: data.updatedAt });
+  await updateUserProfile({ cloud_last_sync_at: data.updatedAt }, { skipCloudSync: true });
   return { updatedAt: data.updatedAt, recordCount: data.recordCount };
 }
 
@@ -151,9 +151,9 @@ export async function pullCloudBackup(
     return { hasSnapshot: false, updatedAt: null, recordCount: 0 };
   }
 
-  const imported = await importAllDataFromJson(data.snapshotJson);
+  const imported = await importAllDataFromJson(data.snapshotJson, { skipCloudSync: true });
   if (data.updatedAt) {
-    await updateUserProfile({ cloud_last_sync_at: data.updatedAt });
+    await updateUserProfile({ cloud_last_sync_at: data.updatedAt }, { skipCloudSync: true });
   }
   return {
     hasSnapshot: true,
