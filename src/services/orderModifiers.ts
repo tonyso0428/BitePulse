@@ -1,4 +1,4 @@
-import { FoodItem, NutritionFacts } from '@/src/types/models';
+import type { FoodItem, NutritionFacts } from '../types/models.ts';
 
 export type OrderModifierDishType =
   | 'rice'
@@ -384,8 +384,10 @@ export interface AdjustedNutritionResult {
 export function applyOrderModifiers(
   base: NutritionFacts,
   groups: OrderModifierGroup[],
-  selectedOptionIds: string[]
+  selectedOptionIds: string[],
+  servingMultiplier = 1
 ): AdjustedNutritionResult {
+  const scale = Number.isFinite(servingMultiplier) && servingMultiplier > 0 ? servingMultiplier : 1;
   const selectedSet = new Set(selectedOptionIds);
   const activeOptions: OrderModifierOption[] = [];
 
@@ -425,14 +427,15 @@ export function applyOrderModifiers(
     }
 
     if (opt.delta) {
-      // 對負向扣減加入比例保護，避免小份量食物被扣至過度失真
+      // 對負向扣減加入比例保護，並按份數倍率 (scale) 等比縮放固定增減量
       const safeAdd = (cur: number, orig: number, d: number | undefined, maxCutRatio: number) => {
         if (!d) return cur;
-        if (d < 0) {
+        const scaledDelta = d * scale;
+        if (scaledDelta < 0) {
           const maxAllowedCut = orig * maxCutRatio;
-          return cur - Math.min(Math.abs(d), maxAllowedCut);
+          return cur - Math.min(Math.abs(scaledDelta), maxAllowedCut);
         }
-        return cur + d;
+        return cur + scaledDelta;
       };
 
       calories = safeAdd(calories, base.calories, opt.delta.calories, 0.72);
