@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import i18n, { getLocalizedFoodName } from '@/src/i18n';
 import {
+  type DbMutationOptions,
   addFoodLog,
   addWaterLog,
   addWorkoutLog,
@@ -125,7 +126,10 @@ interface AppState {
   saveMealAsPreset: (mealType: MealType, presetName: string) => Promise<boolean>;
   applyMealPreset: (presetId: string, mealType?: MealType) => Promise<number>;
   removeMealPreset: (presetId: string) => Promise<void>;
-  patchProfile: (patch: Partial<Omit<UserProfile, 'id' | 'updated_at'>>) => Promise<void>;
+  patchProfile: (
+    patch: Partial<Omit<UserProfile, 'id' | 'updated_at'>>,
+    options?: DbMutationOptions
+  ) => Promise<void>;
   setLanguage: (lang: AppLanguage) => Promise<void>;
   setThemeMode: (mode: ThemeMode) => Promise<void>;
 }
@@ -141,15 +145,16 @@ function ensureMutationBusSubscription(
 
   onDbMutation((event) => {
     if (event.skipCloudSync) return;
-    const currentProfile = getState().profile;
-    if (!currentProfile) return;
 
-    scheduleAutoCloudSync(currentProfile, (updatedAt) => {
-      const latest = getState().profile;
-      if (latest) {
-        setState({ profile: { ...latest, cloud_last_sync_at: updatedAt } });
+    scheduleAutoCloudSync(
+      () => getState().profile,
+      (updatedAt) => {
+        const latest = getState().profile;
+        if (latest && latest.cloud_auth_token) {
+          setState({ profile: { ...latest, cloud_last_sync_at: updatedAt } });
+        }
       }
-    });
+    );
   });
 }
 
@@ -444,23 +449,28 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ mealPresets });
     },
 
-    patchProfile: async (patch) => {
-      let updated = await updateUserProfile(patch);
+    patchProfile: async (patch, options) => {
+      let updated = await updateUserProfile(patch, options);
 
-      if (patch.current_weight_kg !== undefined) {
-        const bfForLog = isValidBodyFatPct(patch.body_fat_pct) ? patch.body_fat_pct : undefined;
-        await upsertWeightLog({
-          log_date: formatDateISO(),
-          weight_kg: patch.current_weight_kg,
-          ...(bfForLog !== undefined ? { body_fat_pct: bfForLog } : {}),
-        });
+      if (patch.current_weight_kg !== undefined || patch.body_fat_pct !== undefined) {
+        const weightToSync = patch.current_weight_kg ?? updated.current_weight_kg;
+        const bfForLog =
+          patch.body_fat_pct === null
+            ? null
+            : isValidBodyFatPct(patch.body_fat_pct)
+            ? patch.body_fat_pct
+            : undefined;
 
-        if (patch.body_fat_pct === null) {
-          updated = await updateUserProfile({ body_fat_pct: null });
-        } else {
-          updated = await getUserProfile();
-        }
+        await upsertWeightLog(
+          {
+            log_date: formatDateISO(),
+            weight_kg: weightToSync,
+            ...(bfForLog !== undefined ? { body_fat_pct: bfForLog } : {}),
+          },
+          options
+        );
 
+        updated = await getUserProfile();
         const weightLogs = await getWeightLogs(365);
         set({ profile: updated, weightLogs });
         return;

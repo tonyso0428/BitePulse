@@ -5,6 +5,10 @@ import {
   importAllDataFromJson,
   updateUserProfile,
 } from '@/src/db/database';
+import {
+  createAutoSyncScheduler,
+  type AutoSyncScheduler,
+} from '@/src/domain/syncScheduler';
 import { UserProfile } from '@/src/types/models';
 
 export interface CloudAuthResult {
@@ -87,6 +91,7 @@ export async function loginCloudAccount(
 }
 
 export async function logoutCloudAccount(rawUrl: string, token: string): Promise<void> {
+  cancelAutoCloudSync();
   const baseUrl = normalizeCloudSyncUrl(rawUrl);
   if (!baseUrl || !token) return;
   try {
@@ -163,28 +168,30 @@ export async function pullCloudBackup(
   };
 }
 
-let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let latestProfileGetter: (() => UserProfile | null) | null = null;
+let autoSyncScheduler: AutoSyncScheduler | null = null;
+
+export function cancelAutoCloudSync(): void {
+  autoSyncScheduler?.cancel();
+}
 
 /**
- * 防抖自動靜默同步：任何飲食/運動/體重/飲水改動 4 秒後自動背景上傳至 Cloudflare D1
+ * 防抖自動靜默同步：任何資料改動 4 秒後延遲讀取最新已提交的 Profile 並背景上傳至 Cloudflare D1
  */
 export function scheduleAutoCloudSync(
-  profile: UserProfile | null,
+  profileOrGetter: UserProfile | null | (() => UserProfile | null),
   onSynced?: (updatedAt: string) => void
 ): void {
-  if (!profile?.cloud_sync_url || !profile?.cloud_auth_token) return;
-  const syncUrl = profile.cloud_sync_url;
-  const token = profile.cloud_auth_token;
+  latestProfileGetter =
+    typeof profileOrGetter === 'function' ? profileOrGetter : () => profileOrGetter;
 
-  if (autoSyncTimer) {
-    clearTimeout(autoSyncTimer);
+  if (!autoSyncScheduler) {
+    autoSyncScheduler = createAutoSyncScheduler({
+      delayMs: 4000,
+      getProfile: () => latestProfileGetter?.() ?? null,
+      pushFn: (syncUrl, authToken) => pushCloudBackup(syncUrl, authToken),
+    });
   }
-  autoSyncTimer = setTimeout(() => {
-    autoSyncTimer = null;
-    pushCloudBackup(syncUrl, token)
-      .then((res) => onSynced?.(res.updatedAt))
-      .catch(() => {
-        // 離線或網路波動時靜默保留於本機 SQLite，下次聯網再同步
-      });
-  }, 4000);
+
+  autoSyncScheduler.schedule(onSynced);
 }

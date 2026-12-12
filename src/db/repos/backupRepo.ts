@@ -58,8 +58,11 @@ export async function importAllDataFromJson(
 
   const db = await getDatabase();
   const dedupedWeights = deduplicateWeightLogsByDate(parsed.weight_logs ?? []);
-  const explicitProfileBf = isValidBodyFatPct(parsed.user_profile?.body_fat_pct)
-    ? parsed.user_profile!.body_fat_pct
+  const hasProfileInBackup = Boolean(parsed.user_profile);
+  const explicitProfileBf: number | null | undefined = hasProfileInBackup
+    ? isValidBodyFatPct(parsed.user_profile?.body_fat_pct)
+      ? Math.round(parsed.user_profile!.body_fat_pct * 10) / 10
+      : null
     : undefined;
 
   await db.withTransactionAsync(async () => {
@@ -70,7 +73,7 @@ export async function importAllDataFromJson(
         `UPDATE user_profile SET
           nickname = ?, height_cm = ?, birth_year = ?, sex = ?,
           current_weight_kg = ?, target_weight_kg = ?,
-          body_fat_pct = COALESCE(?, body_fat_pct),
+          body_fat_pct = ?,
           activity_level = ?, goal_type = ?, workout_calorie_ratio = ?,
           daily_water_goal_ml = ?, language = ?, theme_mode = ?,
           dietary_exclusions = CASE WHEN ? = 1 THEN ? ELSE dietary_exclusions END,
@@ -168,7 +171,10 @@ export async function importAllDataFromJson(
       );
     }
 
-    await syncProfileFromWeightLogs(db, { explicitBodyFatPct: explicitProfileBf });
+    await syncProfileFromWeightLogs(db, {
+      explicitBodyFatPct: explicitProfileBf,
+      mode: 'json_restore',
+    });
   });
 
   await rebuildFoodsFts(db);
@@ -332,7 +338,7 @@ export async function importExcelRecords(input: ExcelImportInput): Promise<Excel
     }
 
     if (importedWeights > 0) {
-      await syncProfileFromWeightLogs(db);
+      await syncProfileFromWeightLogs(db, { mode: 'excel_import' });
     }
   });
 

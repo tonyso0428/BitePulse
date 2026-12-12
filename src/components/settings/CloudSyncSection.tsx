@@ -3,6 +3,7 @@ import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-nativ
 import { Ionicons } from '@expo/vector-icons';
 import { Card } from '@/src/components/Card';
 import {
+  cancelAutoCloudSync,
   loginCloudAccount,
   logoutCloudAccount,
   normalizeCloudSyncUrl,
@@ -12,11 +13,15 @@ import {
 } from '@/src/services/cloudSync';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
+import { type DbMutationOptions } from '@/src/db/database';
 import { UserProfile } from '@/src/types/models';
 
 interface CloudSyncSectionProps {
   profile: UserProfile;
-  patchProfile: (patch: Partial<Omit<UserProfile, 'id' | 'updated_at'>>) => Promise<void>;
+  patchProfile: (
+    patch: Partial<Omit<UserProfile, 'id' | 'updated_at'>>,
+    options?: DbMutationOptions
+  ) => Promise<void>;
   bootstrap: () => Promise<void>;
   onNotice: (msg: string) => void;
 }
@@ -59,12 +64,15 @@ export function CloudSyncSection({
           ? await registerCloudAccount(cleanUrl, cloudUsernameInput.trim(), cloudPasswordInput)
           : await loginCloudAccount(cleanUrl, cloudUsernameInput.trim(), cloudPasswordInput);
 
-      await patchProfile({
-        cloud_sync_url: cleanUrl,
-        cloud_username: auth.username,
-        cloud_auth_token: auth.token,
-        cloud_last_sync_at: auth.lastSyncAt,
-      });
+      await patchProfile(
+        {
+          cloud_sync_url: cleanUrl,
+          cloud_username: auth.username,
+          cloud_auth_token: auth.token,
+          cloud_last_sync_at: auth.lastSyncAt,
+        },
+        { skipCloudSync: true }
+      );
       setCloudPasswordInput('');
 
       if (mode === 'login' && auth.recordCount > 0) {
@@ -158,14 +166,18 @@ export function CloudSyncSection({
   };
 
   const handleCloudLogout = async () => {
+    cancelAutoCloudSync();
     if (profile.cloud_sync_url && profile.cloud_auth_token) {
       await logoutCloudAccount(profile.cloud_sync_url, profile.cloud_auth_token);
     }
-    await patchProfile({
-      cloud_username: null,
-      cloud_auth_token: null,
-      cloud_last_sync_at: null,
-    });
+    await patchProfile(
+      {
+        cloud_username: null,
+        cloud_auth_token: null,
+        cloud_last_sync_at: null,
+      },
+      { skipCloudSync: true }
+    );
     onNotice('已登出雲端帳號（本機資料仍完整保留）');
   };
 

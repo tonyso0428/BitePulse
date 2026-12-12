@@ -92,18 +92,100 @@ test('reconcileProfileBodyMetrics NEVER erases existing body_fat_pct when loggin
     weightLogs: logs,
     explicitBodyFatPct: undefined,
     editedLogDate: '2026-12-12',
+    mode: 'upsert_log',
   });
   assert.equal(patchUndefined.current_weight_kg, 71.2);
   assert.equal(patchUndefined.body_fat_pct, 18.5);
+});
 
-  const patchNull = reconcileProfileBodyMetrics({
-    currentProfile: { current_weight_kg: 72.0, body_fat_pct: 18.5 },
-    weightLogs: logs,
+test('reconcileProfileBodyMetrics keeps explicit null body_fat_pct cleared across subsequent weight logs and deletes', () => {
+  const logsWithHistoricalBf: WeightLog[] = [
+    {
+      id: 'w-today',
+      log_date: '2026-12-13',
+      weight_kg: 70.8,
+      body_fat_pct: null,
+      note: null,
+      created_at: '2026-12-13T08:00:00Z',
+    },
+    {
+      id: 'w-oct',
+      log_date: '2026-10-15',
+      weight_kg: 74.0,
+      body_fat_pct: 23.5,
+      note: 'old onboarding',
+      created_at: '2026-10-15T08:00:00Z',
+    },
+  ];
+
+  // 1. User explicitly cleared body fat in Body Profile settings -> stays null
+  const cleared = reconcileProfileBodyMetrics({
+    currentProfile: { current_weight_kg: 71.0, body_fat_pct: null },
+    weightLogs: logsWithHistoricalBf,
     explicitBodyFatPct: null,
-    editedLogDate: '2026-12-12',
+    editedLogDate: '2026-12-13',
+    mode: 'upsert_log',
   });
-  assert.equal(patchNull.current_weight_kg, 71.2);
-  assert.equal(patchNull.body_fat_pct, 18.5);
+  assert.equal(cleared.current_weight_kg, 70.8);
+  assert.equal(cleared.body_fat_pct, null);
+
+  // 2. Next day user logs weight without body fat (undefined) -> MUST stay null, NEVER resurrect 23.5% from Oct!
+  const nextLog = reconcileProfileBodyMetrics({
+    currentProfile: { current_weight_kg: 70.8, body_fat_pct: null },
+    weightLogs: logsWithHistoricalBf,
+    explicitBodyFatPct: undefined,
+    editedLogDate: '2026-12-13',
+    mode: 'upsert_log',
+  });
+  assert.equal(nextLog.current_weight_kg, 70.8);
+  assert.equal(nextLog.body_fat_pct, null);
+
+  // 3. Deleting a weight log when profile body_fat_pct is null -> MUST stay null!
+  const afterDelete = reconcileProfileBodyMetrics({
+    currentProfile: { current_weight_kg: 70.8, body_fat_pct: null },
+    weightLogs: logsWithHistoricalBf,
+    mode: 'delete_log',
+  });
+  assert.equal(afterDelete.body_fat_pct, null);
+});
+
+test('reconcileProfileBodyMetrics never clobbers newer profile body_fat_pct with stale historical weight_logs on delete or excel import', () => {
+  const logs: WeightLog[] = [
+    {
+      id: 'w-dec',
+      log_date: '2026-12-12',
+      weight_kg: 70.5,
+      body_fat_pct: null,
+      note: null,
+      created_at: '2026-12-12T08:00:00Z',
+    },
+    {
+      id: 'w-oct',
+      log_date: '2026-10-01',
+      weight_kg: 75.0,
+      body_fat_pct: 24.0,
+      note: '2 months ago',
+      created_at: '2026-10-01T08:00:00Z',
+    },
+  ];
+
+  // Delete log: preserves currentProfile 18.5%, does NOT walk back to Oct 24.0%
+  const afterDelete = reconcileProfileBodyMetrics({
+    currentProfile: { current_weight_kg: 70.5, body_fat_pct: 18.5 },
+    weightLogs: logs,
+    mode: 'delete_log',
+  });
+  assert.equal(afterDelete.current_weight_kg, 70.5);
+  assert.equal(afterDelete.body_fat_pct, 18.5);
+
+  // Excel import where newest imported weight has null body fat: preserves 18.5%, does NOT walk back to Oct 24.0%
+  const afterExcelNoNewBf = reconcileProfileBodyMetrics({
+    currentProfile: { current_weight_kg: 71.0, body_fat_pct: 18.5 },
+    weightLogs: logs,
+    mode: 'excel_import',
+  });
+  assert.equal(afterExcelNoNewBf.current_weight_kg, 70.5);
+  assert.equal(afterExcelNoNewBf.body_fat_pct, 18.5);
 });
 
 test('reconcileProfileBodyMetrics protects current_weight_kg & body_fat_pct when logging a backdated weight', () => {

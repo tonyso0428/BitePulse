@@ -1,6 +1,7 @@
 import type * as SQLite from 'expo-sqlite';
 import type { UserProfile, WeightLog } from '../../types/models.ts';
 import {
+  type ReconcileBodyMetricsMode,
   isValidBodyFatPct,
   reconcileProfileBodyMetrics,
 } from '../../domain/bodyMetrics.ts';
@@ -27,6 +28,7 @@ export async function syncProfileFromWeightLogs(
   params?: {
     explicitBodyFatPct?: number | null;
     editedLogDate?: string;
+    mode?: ReconcileBodyMetricsMode;
   }
 ): Promise<void> {
   const [currentProfile, weightLogs] = await Promise.all([
@@ -45,6 +47,7 @@ export async function syncProfileFromWeightLogs(
     weightLogs,
     explicitBodyFatPct: params?.explicitBodyFatPct,
     editedLogDate: params?.editedLogDate,
+    mode: params?.mode,
   });
 
   const built = buildPartialUpdateSql({
@@ -111,6 +114,7 @@ export async function upsertWeightLog(
     await syncProfileFromWeightLogs(db, {
       explicitBodyFatPct: hasExplicitBf ? normalizedBf : undefined,
       editedLogDate: input.log_date,
+      mode: 'upsert_log',
     });
   });
 
@@ -142,7 +146,7 @@ export async function deleteWeightLog(
   const db = await getDatabase();
   await db.withTransactionAsync(async () => {
     await db.runAsync('DELETE FROM weight_logs WHERE id = ?', [id]);
-    await syncProfileFromWeightLogs(db);
+    await syncProfileFromWeightLogs(db, { mode: 'delete_log' });
   });
   emitDbMutation('weight_logs', options);
 }

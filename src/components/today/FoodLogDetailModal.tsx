@@ -1,14 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Alert,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { isSuspectedSodiumSugarSwap } from '@/src/domain/nutrition';
@@ -18,6 +9,16 @@ import { FoodLog, MealType } from '@/src/types/models';
 import { hapticSelection, hapticSuccess } from '@/src/utils/haptics';
 
 const MEAL_ORDER: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
+
+const NUTRIENT_EDIT_FIELDS = [
+  { key: 'calories', label: '熱量 (kcal)' },
+  { key: 'protein', label: '蛋白 (g)' },
+  { key: 'carbs', label: '碳水 (g)' },
+  { key: 'fat', label: '脂肪 (g)' },
+  { key: 'fiber', label: '纖維 (g)' },
+  { key: 'sodium', label: '鈉 (mg)' },
+  { key: 'sugar', label: '糖 (g)' },
+] as const;
 
 export interface FoodLogDetailPatch {
   quantity: number;
@@ -37,11 +38,7 @@ interface FoodLogDetailModalProps {
   onSaveDetails: (id: string, patch: FoodLogDetailPatch) => Promise<void>;
 }
 
-export function FoodLogDetailModal({
-  log,
-  onClose,
-  onSaveDetails,
-}: FoodLogDetailModalProps) {
+export function FoodLogDetailModal({ log, onClose, onSaveDetails }: FoodLogDetailModalProps) {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -123,17 +120,10 @@ export function FoodLogDetailModal({
         `目前數值為「糖 ${nextSugar}g / 鈉 ${nextSodium}mg」。一般單餐糖極少超過 150g，是否自動對調為「鈉 ${Math.round(nextSugar)}mg / 糖 ${nextSodium}g」？`,
         [
           { text: '取消', style: 'cancel' },
-          {
-            text: '原樣儲存',
-            onPress: () => {
-              commitSave(nextSodium, nextSugar);
-            },
-          },
+          { text: '原樣儲存', onPress: () => commitSave(nextSodium, nextSugar) },
           {
             text: '自動對調並儲存',
-            onPress: () => {
-              commitSave(Math.round(nextSugar), nextSodium);
-            },
+            onPress: () => commitSave(Math.round(nextSugar), nextSodium),
           },
         ]
       );
@@ -143,13 +133,25 @@ export function FoodLogDetailModal({
     await commitSave(nextSodium, nextSugar);
   };
 
+  const macroCells = [
+    { label: '蛋白質', val: `${editNutrients.protein || '0'}g`, color: colors.protein },
+    { label: '碳水', val: `${editNutrients.carbs || '0'}g`, color: colors.carbs },
+    { label: '脂肪', val: `${editNutrients.fat || '0'}g`, color: colors.fat },
+    { label: '膳食纖維', val: `${editNutrients.fiber || '0'}g`, color: colors.fiber },
+    {
+      label: '鈉',
+      val: `${Math.round(Number(editNutrients.sodium) || 0)}mg`,
+      color: (Number(editNutrients.sodium) || 0) >= 1200 ? colors.danger : colors.sodium,
+    },
+    {
+      label: '糖',
+      val: `${editNutrients.sugar || '0'}g`,
+      color: (Number(editNutrients.sugar) || 0) >= 50 ? colors.danger : colors.sugar,
+    },
+  ];
+
   return (
-    <Modal
-      visible={log !== null}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-    >
+    <Modal visible={log !== null} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
         <Pressable style={styles.card} onPress={() => {}}>
           {log && (
@@ -179,56 +181,12 @@ export function FoodLogDetailModal({
                   </Text>
                 </View>
                 <View style={styles.detailMacroGrid}>
-                  <View style={styles.detailMacroCell}>
-                    <Text style={styles.detailMacroLabel}>蛋白質</Text>
-                    <Text style={[styles.detailMacroVal, { color: colors.protein }]}>
-                      {editNutrients.protein || '0'}g
-                    </Text>
-                  </View>
-                  <View style={styles.detailMacroCell}>
-                    <Text style={styles.detailMacroLabel}>碳水</Text>
-                    <Text style={[styles.detailMacroVal, { color: colors.carbs }]}>
-                      {editNutrients.carbs || '0'}g
-                    </Text>
-                  </View>
-                  <View style={styles.detailMacroCell}>
-                    <Text style={styles.detailMacroLabel}>脂肪</Text>
-                    <Text style={[styles.detailMacroVal, { color: colors.fat }]}>
-                      {editNutrients.fat || '0'}g
-                    </Text>
-                  </View>
-                  <View style={styles.detailMacroCell}>
-                    <Text style={styles.detailMacroLabel}>膳食纖維</Text>
-                    <Text style={[styles.detailMacroVal, { color: colors.fiber }]}>
-                      {editNutrients.fiber || '0'}g
-                    </Text>
-                  </View>
-                  <View style={styles.detailMacroCell}>
-                    <Text style={styles.detailMacroLabel}>鈉</Text>
-                    <Text
-                      style={[
-                        styles.detailMacroVal,
-                        (Number(editNutrients.sodium) || 0) >= 1200
-                          ? { color: colors.danger }
-                          : { color: colors.sodium },
-                      ]}
-                    >
-                      {Math.round(Number(editNutrients.sodium) || 0)}mg
-                    </Text>
-                  </View>
-                  <View style={styles.detailMacroCell}>
-                    <Text style={styles.detailMacroLabel}>糖</Text>
-                    <Text
-                      style={[
-                        styles.detailMacroVal,
-                        (Number(editNutrients.sugar) || 0) >= 50
-                          ? { color: colors.danger }
-                          : { color: colors.sugar },
-                      ]}
-                    >
-                      {editNutrients.sugar || '0'}g
-                    </Text>
-                  </View>
+                  {macroCells.map((c) => (
+                    <View key={c.label} style={styles.detailMacroCell}>
+                      <Text style={styles.detailMacroLabel}>{c.label}</Text>
+                      <Text style={[styles.detailMacroVal, { color: c.color }]}>{c.val}</Text>
+                    </View>
+                  ))}
                 </View>
               </View>
 
@@ -259,9 +217,7 @@ export function FoodLogDetailModal({
                   onChangeText={(txt) => {
                     setEditQtyStr(txt);
                     const parsed = Number(txt);
-                    if (Number.isFinite(parsed) && parsed > 0) {
-                      syncNutrientsForQty(log, parsed);
-                    }
+                    if (Number.isFinite(parsed) && parsed > 0) syncNutrientsForQty(log, parsed);
                   }}
                 />
                 <Pressable
@@ -281,30 +237,25 @@ export function FoodLogDetailModal({
 
               <View style={styles.presetsRow}>
                 {(log.unit_mode === 'serving' ? [0.5, 1, 1.5, 2] : [50, 100, 150, 200]).map(
-                  (val) => (
-                    <Pressable
-                      key={val}
-                      style={[
-                        styles.presetPill,
-                        Number(editQtyStr) === val && styles.presetPillActive,
-                      ]}
-                      onPress={() => {
-                        hapticSelection();
-                        setEditQtyStr(String(val));
-                        syncNutrientsForQty(log, val);
-                      }}
-                    >
-                      <Text
-                        style={[
-                          styles.presetPillText,
-                          Number(editQtyStr) === val && styles.presetPillTextActive,
-                        ]}
+                  (val) => {
+                    const active = Number(editQtyStr) === val;
+                    return (
+                      <Pressable
+                        key={val}
+                        style={[styles.presetPill, active && styles.presetPillActive]}
+                        onPress={() => {
+                          hapticSelection();
+                          setEditQtyStr(String(val));
+                          syncNutrientsForQty(log, val);
+                        }}
                       >
-                        {val}
-                        {log.unit_mode === 'serving' ? ' 份' : 'g'}
-                      </Text>
-                    </Pressable>
-                  )
+                        <Text style={[styles.presetPillText, active && styles.presetPillTextActive]}>
+                          {val}
+                          {log.unit_mode === 'serving' ? ' 份' : 'g'}
+                        </Text>
+                      </Pressable>
+                    );
+                  }
                 )}
               </View>
 
@@ -321,9 +272,7 @@ export function FoodLogDetailModal({
                         setEditMealType(m);
                       }}
                     >
-                      <Text
-                        style={[styles.presetPillText, active && styles.presetPillTextActive]}
-                      >
+                      <Text style={[styles.presetPillText, active && styles.presetPillTextActive]}>
                         {t(`meals.${m}`)}
                       </Text>
                     </Pressable>
@@ -353,17 +302,7 @@ export function FoodLogDetailModal({
 
               {showNutritionEdit && (
                 <View style={styles.nutriEditGrid}>
-                  {(
-                    [
-                      { key: 'calories', label: '熱量 (kcal)' },
-                      { key: 'protein', label: '蛋白 (g)' },
-                      { key: 'carbs', label: '碳水 (g)' },
-                      { key: 'fat', label: '脂肪 (g)' },
-                      { key: 'fiber', label: '纖維 (g)' },
-                      { key: 'sodium', label: '鈉 (mg)' },
-                      { key: 'sugar', label: '糖 (g)' },
-                    ] as const
-                  ).map((field) => (
+                  {NUTRIENT_EDIT_FIELDS.map((field) => (
                     <View key={field.key} style={styles.nutriEditCell}>
                       <Text style={styles.nutriEditLabel}>{field.label}</Text>
                       <TextInput
@@ -439,18 +378,8 @@ const createStyles = (colors: ThemeColors) =>
     detailMacroCell: { width: '33.33%', alignItems: 'center', gap: 2 },
     detailMacroLabel: { fontSize: 11, fontWeight: '600', color: colors.textMuted },
     detailMacroVal: { fontSize: 14, fontWeight: '800', fontVariant: ['tabular-nums'] },
-    fieldLabel: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: colors.textSecondary,
-      marginBottom: 8,
-    },
-    qtyRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      marginBottom: 12,
-    },
+    fieldLabel: { fontSize: 12, fontWeight: '700', color: colors.textSecondary, marginBottom: 8 },
+    qtyRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
     qtyStepBtn: {
       width: 44,
       height: 44,
@@ -492,18 +421,8 @@ const createStyles = (colors: ThemeColors) =>
       marginBottom: 12,
       gap: 6,
     },
-    nutriEditToggleText: {
-      flex: 1,
-      fontSize: 12,
-      fontWeight: '700',
-      color: colors.primaryDark,
-    },
-    nutriEditGrid: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 8,
-      marginBottom: 14,
-    },
+    nutriEditToggleText: { flex: 1, fontSize: 12, fontWeight: '700', color: colors.primaryDark },
+    nutriEditGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
     nutriEditCell: { width: '30.5%', gap: 4 },
     nutriEditLabel: { fontSize: 11, fontWeight: '600', color: colors.textSecondary },
     nutriEditInput: {
