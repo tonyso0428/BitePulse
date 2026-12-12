@@ -8,6 +8,7 @@ import { checkAppUpdate, openAppUpdateDownload } from '@/src/services/appUpdater
 import { HEALTH_AUTO_SYNC_INTERVAL_MS } from '@/src/services/healthConnect';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { useTheme } from '@/src/theme/useTheme';
+import { formatDateISO } from '@/src/utils/date';
 
 export default function RootLayout() {
   const isReady = useAppStore((s) => s.isReady);
@@ -18,6 +19,7 @@ export default function RootLayout() {
   const segments = useSegments();
   const checkedUpdateRef = useRef(false);
   const autoSyncWatchBusyRef = useRef(false);
+  const lastCalendarDayRef = useRef(formatDateISO());
 
   useEffect(() => {
     bootstrap().catch((err) => {
@@ -79,6 +81,17 @@ export default function RootLayout() {
     const interval = setInterval(maybeAutoSyncWatch, HEALTH_AUTO_SYNC_INTERVAL_MS);
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
+        const todayIso = formatDateISO();
+        const prevDay = lastCalendarDayRef.current;
+        if (todayIso !== prevDay) {
+          lastCalendarDayRef.current = todayIso;
+          const { selectedDate, setSelectedDate } = useAppStore.getState();
+          if (selectedDate === prevDay) {
+            setSelectedDate(todayIso).catch(() => {
+              // 跨午夜自動翻頁失敗時靜默忽略
+            });
+          }
+        }
         maybeAutoSyncWatch();
       }
     });
