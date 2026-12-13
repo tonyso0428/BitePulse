@@ -53,6 +53,7 @@ export default function AIAssistantScreen() {
     barcode?: string;
     query?: string;
     autoCamera?: string;
+    launch?: string;
   }>();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -205,13 +206,12 @@ export default function AIAssistantScreen() {
     }
   };
 
-  const pickImage = async (useCamera: boolean, autoAnalyze = false, backOnCancel = false) => {
+  const pickImage = async (useCamera: boolean, autoAnalyze = false) => {
     try {
       if (useCamera) {
         const perm = await ImagePicker.requestCameraPermissionsAsync();
         if (!perm.granted) {
           Alert.alert('需要相機權限', '請允許 BitePulse 存取相機以拍攝餐點或營養標籤。');
-          if (backOnCancel) router.back();
           return;
         }
       } else {
@@ -232,8 +232,8 @@ export default function AIAssistantScreen() {
             quality: 0.85,
           });
 
+      // 若用戶在相機或相冊按返回／取消，留在 AI 營養助手畫面，不跳回首頁
       if (pickerResult.canceled || !pickerResult.assets?.[0]) {
-        if (backOnCancel) router.back();
         return;
       }
       const asset = pickerResult.assets[0];
@@ -257,15 +257,19 @@ export default function AIAssistantScreen() {
       }
     } catch {
       Alert.alert('讀取圖片失敗', '請重試選取或拍攝圖片。');
-      if (backOnCancel) router.back();
     }
   };
 
-  // 从首页点击「AI 拍照識餐」或「營養標籤 OCR」时直接拉起相机，拍完自动分析
+  // 從首頁選擇「相機現在拍」或「從相冊選擇」進入時自動拉起對應來源；取消後留在 AI 營養助手頁
   useEffect(() => {
-    if (params.autoCamera === '1' && !autoLaunchedRef.current && initialMode !== 'dish') {
-      autoLaunchedRef.current = true;
-      pickImage(true, true, true);
+    if (!autoLaunchedRef.current && initialMode !== 'dish') {
+      if (params.launch === 'camera' || params.autoCamera === '1') {
+        autoLaunchedRef.current = true;
+        pickImage(true, true);
+      } else if (params.launch === 'library') {
+        autoLaunchedRef.current = true;
+        pickImage(false, true);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -441,11 +445,11 @@ export default function AIAssistantScreen() {
               <View style={styles.photoBtnRow}>
                 <Pressable style={styles.photoBtn} onPress={() => pickImage(true)}>
                   <Ionicons name="camera" size={18} color={colors.primaryDark} />
-                  <Text style={styles.photoBtnText}>即時拍照</Text>
+                  <Text style={styles.photoBtnText}>相機現在拍</Text>
                 </Pressable>
                 <Pressable style={styles.photoBtn} onPress={() => pickImage(false)}>
                   <Ionicons name="images" size={18} color={colors.primaryDark} />
-                  <Text style={styles.photoBtnText}>從相冊選取</Text>
+                  <Text style={styles.photoBtnText}>從相冊選擇</Text>
                 </Pressable>
               </View>
 

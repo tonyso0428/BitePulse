@@ -401,3 +401,175 @@ export function calculateGoalProgressForecast(params: {
     basisNote,
   };
 }
+
+export interface DailyEnergyInput {
+  log_date: string;
+  calories: number;
+  workout_calories?: number;
+}
+
+export interface ComputedDailyEnergy {
+  log_date: string;
+  intakeCalories: number;
+  workoutCalories: number;
+  workoutBonus: number;
+  effectiveTarget: number;
+  totalBurn: number;
+  deficit: number;
+  deltaFromEffectiveTarget: number;
+  isLoggedDietDay: boolean;
+  isOnDynamicTarget: boolean;
+}
+
+export interface PeriodEnergyBalanceSummary {
+  calendarDays: number;
+  loggedDays: number;
+  onTargetDays: number;
+  overBaseButSavedByWorkoutDays: number;
+  baseTargetCalories: number;
+  baseTdeeCalories: number;
+  avgIntakeCalories: number;
+  avgWorkoutCalories: number;
+  avgDynamicTargetCalories: number;
+  avgDailyBurnCalories: number;
+  avgDailyDeficitCalories: number;
+  totalIntakeCalories: number;
+  totalWorkoutCalories: number;
+  totalBurnCalories: number;
+  totalDeficitCalories: number;
+  estimatedFatDeltaKg: number;
+  days: ComputedDailyEnergy[];
+}
+
+/**
+ * 統一計算區間「攝入 × 運動配額動態目標 × 每日總消耗 × 日均與累計熱量缺口」
+ * - 每日動態可攝入目標 = baseTargetCalories + round(workoutCalories * workoutCalorieRatio)
+ * - 每日總消耗 = baseTdeeCalories + workoutCalories
+ * - 缺口與日均比較僅統計有飲食記錄之日（intakeCalories > 0），避免漏記飲食日（0 kcal）虛增數千大卡假缺口
+ */
+export function calculatePeriodEnergyBalance(params: {
+  dailyBreakdown: DailyEnergyInput[];
+  startDate: string;
+  endDate: string;
+  baseTargetCalories: number;
+  baseTdeeCalories: number;
+  workoutCalorieRatio?: number;
+}): PeriodEnergyBalanceSummary {
+  const {
+    dailyBreakdown,
+    startDate,
+    endDate,
+    baseTargetCalories,
+    baseTdeeCalories,
+    workoutCalorieRatio = 0.8,
+  } = params;
+
+  const byDate = new Map<string, DailyEnergyInput>();
+  for (const row of dailyBreakdown) {
+    byDate.set(row.log_date, row);
+  }
+
+  const dateList: string[] = [];
+  if (/^\d{4}-\d{2}-\d{2}$/.test(startDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate) && startDate <= endDate) {
+    let cursor = startDate;
+    let guard = 0;
+    while (cursor <= endDate && guard < 400) {
+      dateList.push(cursor);
+      cursor = shiftDateISO(cursor, 1);
+      guard += 1;
+    }
+  } else {
+    dateList.push(...Array.from(byDate.keys()).sort());
+  }
+
+  const baseCeiling = Math.round(baseTargetCalories * 1.03);
+  const days: ComputedDailyEnergy[] = dateList.map((iso) => {
+    const hit = byDate.get(iso);
+    const intakeCalories = hit ? Math.max(0, Math.round(hit.calories ?? 0)) : 0;
+    const workoutCalories = hit ? Math.max(0, Math.round(hit.workout_calories ?? 0)) : 0;
+    const workoutBonus = Math.round(workoutCalories * workoutCalorieRatio);
+    const effectiveTarget = baseTargetCalories + workoutBonus;
+    const totalBurn = baseTdeeCalories + workoutCalories;
+    const isLoggedDietDay = intakeCalories > 0;
+    const isOnDynamicTarget =
+      isLoggedDietDay && intakeCalories <= Math.round(effectiveTarget * 1.03);
+
+    return {
+      log_date: iso,
+      intakeCalories,
+      workoutCalories,
+      workoutBonus,
+      effectiveTarget,
+      totalBurn,
+      deficit: isLoggedDietDay ? totalBurn - intakeCalories : 0,
+      deltaFromEffectiveTarget: intakeCalories - effectiveTarget,
+      isLoggedDietDay,
+      isOnDynamicTarget,
+    };
+  });
+
+  const totalWorkoutCalories = days.reduce((sum, d) => sum + d.workoutCalories, 0);
+  const logged = days.filter((d) => d.isLoggedDietDay);
+  const loggedDays = logged.length;
+  const onTargetDays = logged.filter((d) => d.isOnDynamicTarget).length;
+  const overBaseButSavedByWorkoutDays = logged.filter(
+    (d) => d.intakeCalories > baseCeiling && d.isOnDynamicTarget
+  ).length;
+
+  if (loggedDays === 0) {
+    const avgWorkout = days.length > 0 ? Math.round(totalWorkoutCalories / days.length) : 0;
+    return {
+      calendarDays: days.length,
+      loggedDays: 0,
+      onTargetDays: 0,
+      overBaseButSavedByWorkoutDays: 0,
+      baseTargetCalories,
+      baseTdeeCalories,
+      avgIntakeCalories: 0,
+      avgWorkoutCalories: avgWorkout,
+      avgDynamicTargetCalories: baseTargetCalories + Math.round(avgWorkout * workoutCalorieRatio),
+      avgDailyBurnCalories: baseTdeeCalories + avgWorkout,
+      avgDailyDeficitCalories: 0,
+      totalIntakeCalories: 0,
+      totalWorkoutCalories,
+      totalBurnCalories: 0,
+      totalDeficitCalories: 0,
+      estimatedFatDeltaKg: 0,
+      days,
+    };
+  }
+
+  const totalIntakeCalories = logged.reduce((sum, d) => sum + d.intakeCalories, 0);
+  const loggedWorkoutCalories = logged.reduce((sum, d) => sum + d.workoutCalories, 0);
+  const totalBurnCalories = logged.reduce((sum, d) => sum + d.totalBurn, 0);
+  const totalDeficitCalories = totalBurnCalories - totalIntakeCalories;
+
+  const avgIntakeCalories = Math.round(totalIntakeCalories / loggedDays);
+  const avgWorkoutCalories = Math.round(loggedWorkoutCalories / loggedDays);
+  const avgDynamicTargetCalories = Math.round(
+    logged.reduce((sum, d) => sum + d.effectiveTarget, 0) / loggedDays
+  );
+  const avgDailyBurnCalories = Math.round(totalBurnCalories / loggedDays);
+  const avgDailyDeficitCalories = Math.round(totalDeficitCalories / loggedDays);
+  const estimatedFatDeltaKg = Math.round((totalDeficitCalories / 7700) * 100) / 100;
+
+  return {
+    calendarDays: days.length,
+    loggedDays,
+    onTargetDays,
+    overBaseButSavedByWorkoutDays,
+    baseTargetCalories,
+    baseTdeeCalories,
+    avgIntakeCalories,
+    avgWorkoutCalories,
+    avgDynamicTargetCalories,
+    avgDailyBurnCalories,
+    avgDailyDeficitCalories,
+    totalIntakeCalories,
+    totalWorkoutCalories,
+    totalBurnCalories,
+    totalDeficitCalories,
+    estimatedFatDeltaKg,
+    days,
+  };
+}

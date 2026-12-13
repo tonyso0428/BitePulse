@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { AiPhotoLaunchMode } from '@/src/components/today/AiPhotoSourceModal';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
 import { useTheme } from '@/src/theme/useTheme';
 import { hapticLight, hapticMedium } from '@/src/utils/haptics';
@@ -9,9 +10,14 @@ import { hapticLight, hapticMedium } from '@/src/utils/haptics';
 interface QuickFoodEntryModalProps {
   visible: boolean;
   onClose: () => void;
+  onRequestAiPhoto?: (mode: AiPhotoLaunchMode) => void;
 }
 
-export function QuickFoodEntryModal({ visible, onClose }: QuickFoodEntryModalProps) {
+export function QuickFoodEntryModal({
+  visible,
+  onClose,
+  onRequestAiPhoto,
+}: QuickFoodEntryModalProps) {
   const router = useRouter();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -71,15 +77,16 @@ export function QuickFoodEntryModal({ visible, onClose }: QuickFoodEntryModalPro
               onPress={() => {
                 hapticMedium();
                 onClose();
-                router.push({
-                  pathname: '/ai-assistant',
-                  params: { mode: 'photo', autoCamera: '1' },
-                });
+                if (onRequestAiPhoto) {
+                  onRequestAiPhoto('photo');
+                } else {
+                  router.push({ pathname: '/ai-assistant', params: { mode: 'photo' } });
+                }
               }}
             >
               <Ionicons name="camera-outline" size={26} color={colors.accent} />
               <Text style={styles.tileTitle}>AI 拍照識餐</Text>
-              <Text style={styles.tileSub}>直開相機秒算</Text>
+              <Text style={styles.tileSub}>相機現在拍・從相冊選</Text>
             </Pressable>
 
             <Pressable
@@ -87,16 +94,32 @@ export function QuickFoodEntryModal({ visible, onClose }: QuickFoodEntryModalPro
               onPress={() => {
                 hapticMedium();
                 onClose();
-                router.push({
-                  pathname: '/ai-assistant',
-                  params: { mode: 'ocr', autoCamera: '1' },
-                });
+                if (onRequestAiPhoto) {
+                  onRequestAiPhoto('ocr');
+                } else {
+                  router.push({ pathname: '/ai-assistant', params: { mode: 'ocr' } });
+                }
               }}
             >
               <Ionicons name="document-text-outline" size={22} color={colors.sodium} />
               <View>
-                <Text style={styles.tileTitle}>拍攝營養標籤 OCR 建檔</Text>
-                <Text style={styles.tileSub}>日本 / 進口商品拍背面直接入庫</Text>
+                <Text style={styles.tileTitle}>營養標籤 OCR 建檔</Text>
+                <Text style={styles.tileSub}>相機現在拍或從相冊載入背面營養表</Text>
+              </View>
+            </Pressable>
+
+            <Pressable
+              style={[styles.tile, styles.tileWide]}
+              onPress={() => {
+                hapticLight();
+                onClose();
+                router.push('/ai-assistant');
+              }}
+            >
+              <Ionicons name="sparkles-outline" size={22} color={colors.primaryDark} />
+              <View>
+                <Text style={styles.tileTitle}>打開 AI 營養助手</Text>
+                <Text style={styles.tileSub}>拍照識餐・標籤 OCR・外食新品文字估算</Text>
               </View>
             </Pressable>
           </View>

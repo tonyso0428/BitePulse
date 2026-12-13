@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { DateRangeStats } from '@/src/db/database';
-import { WeightTrendPoint } from '@/src/services/tdee';
+import { calculatePeriodEnergyBalance, WeightTrendPoint } from '@/src/services/tdee';
 import { AppLanguage, DailyNutritionTarget, UserProfile } from '@/src/types/models';
 
 const GEMINI_MODEL = 'gemini-4-hydrogen';
@@ -276,18 +276,29 @@ export async function generatePeriodCoaching(params: {
         ).toFixed(2)
       : '暫無足夠數據';
 
+  const energy = calculatePeriodEnergyBalance({
+    dailyBreakdown: params.rangeStats.dailyBreakdown,
+    startDate: params.rangeStats.startDate,
+    endDate: params.rangeStats.endDate,
+    baseTargetCalories: params.targets.base_calories,
+    baseTdeeCalories: params.targets.tdee,
+    workoutCalorieRatio: params.profile.workout_calorie_ratio,
+  });
+
   const prompt = [
-    '你是 BitePulse 的個人健康與減脂營養教練。風格要求：專業、溫和、絕不製造焦慮（No-Shame），給出具體可執行的香港日常飲食調整建議。',
+    '你是 BitePulse 的個人健康與減脂營養教練。風格要求：專業、溫和、絕不製造焦慮（No-Shame），給出具體可執行的香港日常飲食調整建議。注意：評估熱量是否超標時，必須以「含運動配額的動態日均目標」為準，切勿忽略運動消耗而誤判用戶超標。',
     langInstruction,
     '',
     '【用戶檔案與目標】',
     `- 目標類型：${params.profile.goal_type}（目前 ${params.profile.current_weight_kg} kg → 目標 ${params.profile.target_weight_kg} kg）`,
-    `- 估算 TDEE：${params.targets.tdee} kcal，每日基準熱量目標：${params.targets.base_calories} kcal`,
+    `- 基礎 TDEE：${params.targets.tdee} kcal，基礎熱量目標：${params.targets.base_calories} kcal，含運動動態日均目標：${energy.avgDynamicTargetCalories} kcal`,
     `- 每日營養目標：蛋白質 ${params.targets.protein}g / 碳水 ${params.targets.carbs}g / 脂肪 ${params.targets.fat}g / 膳食纖維 ${params.targets.fiber}g / 鈉上限 ${params.targets.sodium}mg / 糖上限 ${params.targets.sugar}g`,
     '',
     `【統計區間：${params.rangeStats.startDate} 至 ${params.rangeStats.endDate}】`,
-    `- 有效記錄天數：${params.rangeStats.loggedDays} 天`,
-    `- 日均攝取：${params.rangeStats.avgCalories} kcal（蛋白質 ${params.rangeStats.avgProtein}g、碳水 ${params.rangeStats.avgCarbs}g、脂肪 ${params.rangeStats.avgFat}g）`,
+    `- 有效記錄天數：${params.rangeStats.loggedDays} 天（動態熱量達標 ${energy.onTargetDays}/${energy.loggedDays} 天）`,
+    `- 日均攝取：${params.rangeStats.avgCalories} kcal vs 日均總消耗（含運動）：${energy.avgDailyBurnCalories} kcal`,
+    `- 日均熱量缺口：${energy.avgDailyDeficitCalories} kcal，區間累計總缺口：${energy.totalDeficitCalories} kcal（約折合 ${energy.estimatedFatDeltaKg} kg 脂肪）`,
+    `- 宏量均值：蛋白質 ${params.rangeStats.avgProtein}g、碳水 ${params.rangeStats.avgCarbs}g、脂肪 ${params.rangeStats.avgFat}g`,
     `- 關鍵健康指標均值：膳食纖維 ${params.rangeStats.avgFiber}g、鈉 ${params.rangeStats.avgSodium}mg、糖 ${params.rangeStats.avgSugar}g`,
     `- 高鈉預警天數（>2000mg）：${params.rangeStats.highSodiumDays} 天；高糖天數（>50g）：${params.rangeStats.highSugarDays} 天`,
     `- 運動記錄：${params.rangeStats.workoutDays} 天，累計消耗 ${params.rangeStats.totalWorkoutCalories} kcal`,

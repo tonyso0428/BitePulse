@@ -15,8 +15,9 @@ import { useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { CalorieBarChart } from '@/src/components/CalorieBarChart';
 import { Card } from '@/src/components/Card';
+import { EnergyBalanceSummaryGrid } from '@/src/components/EnergyBalanceSummaryGrid';
 import { WeightTrendChart } from '@/src/components/WeightTrendChart';
-import { DateRangeStats, getDateRangeStats } from '@/src/db/database';
+import { DailyAggregate, DateRangeStats, getDateRangeStats } from '@/src/db/database';
 import {
   isValidBodyFatPct,
   MAX_VALID_BODY_FAT_PCT,
@@ -29,6 +30,7 @@ import {
   calculateAdaptiveTDEE,
   calculateDailyTargets,
   calculateGoalProgressForecast,
+  calculatePeriodEnergyBalance,
   calculateWeightMovingAverage,
 } from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
@@ -57,9 +59,7 @@ export default function StatsScreen() {
   const [startDate, setStartDate] = useState(shiftDateISO(todayISO, -6));
   const [endDate, setEndDate] = useState(todayISO);
   const [rangeStats, setRangeStats] = useState<DateRangeStats | null>(null);
-  const [adaptiveIntakeRows, setAdaptiveIntakeRows] = useState<
-    Array<{ log_date: string; calories: number }>
-  >([]);
+  const [recent28Breakdown, setRecent28Breakdown] = useState<DailyAggregate[]>([]);
 
   // AI 周期复盘状态
   const [coachingLoading, setCoachingLoading] = useState(false);
@@ -74,17 +74,48 @@ export default function StatsScreen() {
     return calculateDailyTargets(profile, 0);
   }, [profile]);
 
-  // 本地 0 延遲智能一句話身體總結（對標 Oura / MacroFactor）
-  const localInsight = useMemo(() => {
+  const workoutRatio = profile?.workout_calorie_ratio ?? 0.8;
+
+  const periodEnergy = useMemo(() => {
     if (!rangeStats || !targets) return null;
+    return calculatePeriodEnergyBalance({
+      dailyBreakdown: rangeStats.dailyBreakdown,
+      startDate,
+      endDate,
+      baseTargetCalories: targets.base_calories,
+      baseTdeeCalories: targets.tdee,
+      workoutCalorieRatio: workoutRatio,
+    });
+  }, [rangeStats, targets, startDate, endDate, workoutRatio]);
+
+  const weeklyEnergy = useMemo(() => {
+    if (!targets) return null;
+    const nowIso = formatDateISO();
+    return calculatePeriodEnergyBalance({
+      dailyBreakdown: recent28Breakdown,
+      startDate: shiftDateISO(nowIso, -6),
+      endDate: nowIso,
+      baseTargetCalories: targets.base_calories,
+      baseTdeeCalories: targets.tdee,
+      workoutCalorieRatio: workoutRatio,
+    });
+  }, [recent28Breakdown, targets, workoutRatio]);
+
+  // 本地 0 延遲智能一句話身體總結（對標 Oura / MacroFactor，計入運動配額）
+  const localInsight = useMemo(() => {
+    if (!rangeStats || !targets || !periodEnergy) return null;
     const parts: string[] = [];
     if (rangeStats.loggedDays > 0) {
+      parts.push(
+        `熱量動態達標 ${periodEnergy.onTargetDays}/${periodEnergy.loggedDays} 天（已計入運動配額）`
+      );
+      if (periodEnergy.avgDailyDeficitCalories > 0) {
+        parts.push(`日均缺口 ${periodEnergy.avgDailyDeficitCalories} kcal`);
+      }
       const proteinPct = Math.round((rangeStats.avgProtein / Math.max(1, targets.protein)) * 100);
-      parts.push(`蛋白質達成率 ${proteinPct}%`);
+      parts.push(`蛋白質達成 ${proteinPct}%`);
       if (rangeStats.highSodiumDays > 0) {
-        parts.push(`有 ${rangeStats.highSodiumDays} 天鈉偏高（體重微升多屬儲水）`);
-      } else {
-        parts.push('鈉攝取控制理想');
+        parts.push(`${rangeStats.highSodiumDays} 天鈉偏高`);
       }
     }
     const rangeTrend = trendPoints.filter(
@@ -94,13 +125,12 @@ export default function StatsScreen() {
       const firstAvg = rangeTrend[0].moving_avg_7d;
       const lastAvg = rangeTrend[rangeTrend.length - 1].moving_avg_7d;
       const delta = Math.round((lastAvg - firstAvg) * 10) / 10;
-      if (delta < 0) parts.push(`區間 7 日均線下降 ${Math.abs(delta)} kg`);
-      else if (delta > 0) parts.push(`區間 7 日均線上升 +${delta} kg`);
-      else parts.push('區間 7 日均線保持平穩');
+      if (delta < 0) parts.push(`7 日均線下降 ${Math.abs(delta)} kg`);
+      else if (delta > 0) parts.push(`7 日均線上升 +${delta} kg`);
     }
     if (parts.length === 0) return '持續記錄飲食與體重 3 天以上，這裡會自動生成你的本週身體洞察。';
     return `區間洞察：${parts.join('，')}。`;
-  }, [rangeStats, targets, trendPoints, startDate, endDate]);
+  }, [rangeStats, targets, periodEnergy, trendPoints, startDate, endDate]);
 
   const loadRangeStats = useCallback(async () => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
@@ -112,31 +142,37 @@ export default function StatsScreen() {
       getDateRangeStats(shiftDateISO(now, -27), now),
     ]);
     setRangeStats(stats);
-    setAdaptiveIntakeRows(
-      recent28.dailyBreakdown.map((d) => ({ log_date: d.log_date, calories: d.calories }))
-    );
+    setRecent28Breakdown(recent28.dailyBreakdown);
   }, [startDate, endDate]);
 
   const adaptiveTdee = useMemo(() => {
     if (!targets) return null;
     return calculateAdaptiveTDEE({
-      dailyIntakeRows: adaptiveIntakeRows,
+      dailyIntakeRows: recent28Breakdown.map((d) => ({
+        log_date: d.log_date,
+        calories: d.calories,
+      })),
       weightTrend: trendPoints,
       formulaTdee: targets.tdee,
       windowEndDate: formatDateISO(),
     });
-  }, [adaptiveIntakeRows, trendPoints, targets]);
+  }, [recent28Breakdown, trendPoints, targets]);
 
   const goalForecast = useMemo(() => {
     if (!profile || !targets) return null;
+    const effectiveBurnTdee = adaptiveTdee?.ready
+      ? adaptiveTdee.estimatedTdee
+      : periodEnergy && periodEnergy.loggedDays > 0
+      ? periodEnergy.avgDailyBurnCalories
+      : targets.tdee;
     return calculateGoalProgressForecast({
       profile,
       weightTrend: trendPoints,
-      tdee: adaptiveTdee?.ready ? adaptiveTdee.estimatedTdee : targets.tdee,
+      tdee: effectiveBurnTdee,
       avgDailyCalories: rangeStats?.avgCalories,
       loggedDays: rangeStats?.loggedDays ?? 0,
     });
-  }, [profile, targets, trendPoints, adaptiveTdee, rangeStats]);
+  }, [profile, targets, trendPoints, adaptiveTdee, periodEnergy, rangeStats]);
 
   useEffect(() => {
     loadRangeStats();
@@ -431,45 +467,20 @@ export default function StatsScreen() {
               startDate={startDate}
               endDate={endDate}
               targetCalories={targets.base_calories}
-              workoutCalorieRatio={profile?.workout_calorie_ratio ?? 0.8}
+              baseTdeeCalories={targets.tdee}
+              workoutCalorieRatio={workoutRatio}
             />
           )}
 
-          {rangeStats && (
-            <View style={styles.statsGrid}>
-              <View style={styles.statTile}>
-                <Text style={styles.statTileLabel}>日均熱量 ({rangeStats.loggedDays}天)</Text>
-                <Text style={styles.statTileValue}>{rangeStats.avgCalories} kcal</Text>
-              </View>
-              <View style={styles.statTile}>
-                <Text style={styles.statTileLabel}>日均蛋白質</Text>
-                <Text style={[styles.statTileValue, { color: colors.protein }]}>
-                  {rangeStats.avgProtein} g
-                </Text>
-              </View>
-              <View style={styles.statTile}>
-                <Text style={styles.statTileLabel}>日均纖維 / 糖</Text>
-                <Text style={styles.statTileValue}>
-                  {rangeStats.avgFiber}g / {rangeStats.avgSugar}g
-                </Text>
-              </View>
-              <View style={styles.statTile}>
-                <Text style={styles.statTileLabel}>日均鈉 · 高鈉天數</Text>
-                <Text
-                  style={[
-                    styles.statTileValue,
-                    rangeStats.highSodiumDays > 0 && { color: colors.danger },
-                  ]}
-                >
-                  {rangeStats.avgSodium}mg · {rangeStats.highSodiumDays}天
-                </Text>
-              </View>
-              <View style={styles.statTileFull}>
-                <Text style={styles.statTileLabel}>
-                  區間運動累計：{rangeStats.workoutDays} 天 · {rangeStats.totalWorkoutCalories} kcal
-                </Text>
-              </View>
-            </View>
+          {rangeStats && targets && periodEnergy && weeklyEnergy && (
+            <EnergyBalanceSummaryGrid
+              rangeStats={rangeStats}
+              periodEnergy={periodEnergy}
+              weeklyEnergy={weeklyEnergy}
+              isWeeklyPreset={preset === '7d'}
+              proteinTarget={targets.protein}
+              workoutCalorieRatio={workoutRatio}
+            />
           )}
 
           <Pressable

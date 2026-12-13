@@ -5,10 +5,14 @@ export {
   calculateBMR,
   calculateDailyTargets,
   calculateGoalProgressForecast,
+  calculatePeriodEnergyBalance,
   calculateWeightMovingAverage,
+  type ComputedDailyEnergy,
+  type DailyEnergyInput,
   getActiveBmrFormula,
   getAgeFromBirthYear,
   type GoalProgressForecast,
+  type PeriodEnergyBalanceSummary,
   type WeightTrendPoint,
 } from '../domain/metabolism.ts';
 

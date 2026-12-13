@@ -11,6 +11,7 @@ import {
   calculateBMR,
   calculateDailyTargets,
   calculateGoalProgressForecast,
+  calculatePeriodEnergyBalance,
   calculateWeightMovingAverage,
   getActiveBmrFormula,
 } from '../src/domain/metabolism.ts';
@@ -411,4 +412,65 @@ test('nutrition helpers scale, sum, and detect sodium/sugar swap', () => {
   });
   assert.equal(forecast.movedKg, 2);
   assert.equal(forecast.remainingKg, 5);
+});
+
+test('calculatePeriodEnergyBalance credits workout bonus toward dynamic target and computes daily burn & weekly total deficit', () => {
+  // Base target = 1700 kcal, Base TDEE = 2100 kcal, workoutCalorieRatio = 0.8
+  // Day 1: high workout (600 kcal -> +480 bonus -> dynamic target 2180, total burn 2700), ate 2050 kcal (NOT over target!)
+  // Day 2: rest day (0 workout -> dynamic target 1700, total burn 2100), ate 1650 kcal
+  const summary = calculatePeriodEnergyBalance({
+    dailyBreakdown: [
+      { log_date: '2026-12-12', calories: 2050, workout_calories: 600 },
+      { log_date: '2026-12-13', calories: 1650, workout_calories: 0 },
+    ],
+    startDate: '2026-12-12',
+    endDate: '2026-12-13',
+    baseTargetCalories: 1700,
+    baseTdeeCalories: 2100,
+    workoutCalorieRatio: 0.8,
+  });
+
+  assert.equal(summary.calendarDays, 2);
+  assert.equal(summary.loggedDays, 2);
+  assert.equal(summary.onTargetDays, 2);
+  assert.equal(summary.overBaseButSavedByWorkoutDays, 1);
+  assert.equal(summary.days[0].effectiveTarget, 2180);
+  assert.equal(summary.days[0].isOnDynamicTarget, true);
+  assert.equal(summary.days[0].totalBurn, 2700);
+  assert.equal(summary.days[0].deficit, 650);
+  // Avg intake = (2050 + 1650) / 2 = 1850
+  assert.equal(summary.avgIntakeCalories, 1850);
+  // Avg dynamic target = (2180 + 1700) / 2 = 1940
+  assert.equal(summary.avgDynamicTargetCalories, 1940);
+  // Avg daily burn = (2700 + 2100) / 2 = 2400
+  assert.equal(summary.avgDailyBurnCalories, 2400);
+  // Avg daily deficit = (650 + 450) / 2 = 550
+  assert.equal(summary.avgDailyDeficitCalories, 550);
+  // Total deficit = 1100 kcal (~0.14 kg fat)
+  assert.equal(summary.totalDeficitCalories, 1100);
+  assert.equal(summary.estimatedFatDeltaKg, 0.14);
+});
+
+test('calculatePeriodEnergyBalance excludes unlogged 0-kcal diet days from creating fake BMR starvation deficits', () => {
+  const summary = calculatePeriodEnergyBalance({
+    dailyBreakdown: [
+      { log_date: '2026-12-08', calories: 1700, workout_calories: 300 },
+      { log_date: '2026-12-09', calories: 0, workout_calories: 200 }, // workout synced, food unlogged
+    ],
+    startDate: '2026-12-07',
+    endDate: '2026-12-13',
+    baseTargetCalories: 1700,
+    baseTdeeCalories: 2100,
+    workoutCalorieRatio: 0.8,
+  });
+
+  assert.equal(summary.calendarDays, 7);
+  assert.equal(summary.loggedDays, 1);
+  // Only 2026-12-08 counts toward verified deficit: burn (2100 + 300) - intake (1700) = 700 kcal
+  assert.equal(summary.avgIntakeCalories, 1700);
+  assert.equal(summary.avgDailyBurnCalories, 2400);
+  assert.equal(summary.avgDailyDeficitCalories, 700);
+  assert.equal(summary.totalDeficitCalories, 700);
+  // Total workout across all 7 days still reflects both workouts (300 + 200 = 500)
+  assert.equal(summary.totalWorkoutCalories, 500);
 });

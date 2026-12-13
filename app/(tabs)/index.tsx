@@ -5,6 +5,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { RemainingCalorieModal } from '@/src/components/RemainingCalorieModal';
+import {
+  AiPhotoLaunchMode,
+  AiPhotoSourceModal,
+} from '@/src/components/today/AiPhotoSourceModal';
 import { FoodLogDetailModal } from '@/src/components/today/FoodLogDetailModal';
 import { HeroNutritionCard } from '@/src/components/today/HeroNutritionCard';
 import {
@@ -48,6 +52,7 @@ export default function TodayScreen() {
   const moveFoodLogMeal = useAppStore((s) => s.moveFoodLogMeal);
 
   const [showQuickFoodModal, setShowQuickFoodModal] = useState(false);
+  const [aiPhotoModalMode, setAiPhotoModalMode] = useState<AiPhotoLaunchMode | null>(null);
   const [showRecommendModal, setShowRecommendModal] = useState(false);
   const [editingLog, setEditingLog] = useState<FoodLog | null>(null);
   const [dragPreview, setDragPreview] = useState<MealDragPreviewState | null>(null);
@@ -110,16 +115,28 @@ export default function TodayScreen() {
               </Pressable>
             )}
           </View>
-          <Pressable
-            style={styles.streakPill}
-            onPress={() => {
-              hapticLight();
-              router.push('/(tabs)/settings');
-            }}
-          >
-            <Ionicons name="flame" size={14} color={colors.accent} />
-            <Text style={styles.streakPillText}>{checkInStats.currentStreak} 天</Text>
-          </Pressable>
+          <View style={styles.headerRight}>
+            <Pressable
+              style={({ pressed }) => [styles.aiAssistantPill, pressed && styles.btnPressed]}
+              onPress={() => {
+                hapticLight();
+                router.push('/ai-assistant');
+              }}
+            >
+              <Ionicons name="sparkles" size={14} color={colors.primaryDark} />
+              <Text style={styles.aiAssistantPillText}>AI 營養助手</Text>
+            </Pressable>
+            <Pressable
+              style={styles.streakPill}
+              onPress={() => {
+                hapticLight();
+                router.push('/(tabs)/settings');
+              }}
+            >
+              <Ionicons name="flame" size={14} color={colors.accent} />
+              <Text style={styles.streakPillText}>{checkInStats.currentStreak} 天</Text>
+            </Pressable>
+          </View>
         </View>
 
         <WeekStrip
@@ -135,17 +152,14 @@ export default function TodayScreen() {
             style={({ pressed }) => [styles.actionBtnPrimary, pressed && styles.btnPressed]}
             onPress={() => {
               hapticMedium();
-              router.push({
-                pathname: '/ai-assistant',
-                params: { mode: 'photo', autoCamera: '1' },
-              });
+              setAiPhotoModalMode('photo');
             }}
           >
             <View style={styles.actionIconCirclePrimary}>
               <Ionicons name="camera" size={22} color={colors.primaryDark} />
             </View>
             <Text style={styles.actionPrimaryTitle}>拍照識餐</Text>
-            <Text style={styles.actionPrimarySub}>AI 秒算營養</Text>
+            <Text style={styles.actionPrimarySub}>相機・相冊選圖</Text>
           </Pressable>
 
           <Pressable
@@ -238,6 +252,13 @@ export default function TodayScreen() {
       <QuickFoodEntryModal
         visible={showQuickFoodModal}
         onClose={() => setShowQuickFoodModal(false)}
+        onRequestAiPhoto={(targetMode) => setAiPhotoModalMode(targetMode)}
+      />
+
+      <AiPhotoSourceModal
+        visible={aiPhotoModalMode !== null}
+        mode={aiPhotoModalMode ?? 'photo'}
+        onClose={() => setAiPhotoModalMode(null)}
       />
     </SafeAreaView>
   );
@@ -271,6 +292,24 @@ const createStyles = (colors: ThemeColors) =>
     backTodayText: {
       fontSize: 11,
       fontWeight: '700',
+      color: colors.primaryDark,
+      includeFontPadding: false,
+    },
+    headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    aiAssistantPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: colors.primaryLight,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: Radius.full,
+      borderWidth: 1,
+      borderColor: colors.primary,
+    },
+    aiAssistantPillText: {
+      fontSize: 12,
+      fontWeight: '800',
       color: colors.primaryDark,
       includeFontPadding: false,
     },
