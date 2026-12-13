@@ -60,7 +60,7 @@
         {
           "image": "./assets/images/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#F8FAFC"
+          "backgroundColor": "#EFFDF6"
         }
       ],
       "expo-sharing",

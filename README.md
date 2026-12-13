@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/images/icon.png" width="84" alt="BitePulse icon" />
+<img src="assets/images/favicon.png" width="84" alt="BitePulse icon" />
 
 # BitePulse
 
