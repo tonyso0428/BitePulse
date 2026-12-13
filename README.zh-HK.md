@@ -95,8 +95,9 @@ BitePulse 可完全離線使用，或直接填入僅存於本機 SQLite 的個�
 
 ## 項目文檔
 
-- [Core 2.0 全量代碼審查與架構規範](docs/architecture-spec.md)
+- [Core 2.0 架構設計規範](docs/architecture-spec.md)
 - [產品需求分析與規劃報告](docs/product-analysis.md)
+- [香港連鎖餐廳新品發掘與營養推敲 SOP](docs/ai-nutrition-discovery-sop.md)
 - [Cloudflare Worker 部署指南](cloudflare-worker/README.md)
 
 ## 數據來源與免責聲明

@@ -22,6 +22,7 @@ interface D1DatabaseLike {
 interface Env {
   DASHSCOPE_API_KEY?: string;
   INVITE_CODES?: string; // 例如：INVITE2026,VIP88,FRIEND66
+  SYNC_REGISTER_CODE?: string; // 選填：設定後僅持註冊碼者可註冊新 D1 雲端同步帳號
   UPSTREAM_BASE_URL?: string;
   DEFAULT_MODEL?: string;
   DAILY_LIMIT?: string;
@@ -173,6 +174,15 @@ async function handleSyncRoutes(request: Request, env: Env, pathname: string): P
   // 1. 註冊新帳號
   if (request.method === 'POST' && pathname === '/sync/register') {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    if (env.SYNC_REGISTER_CODE && env.SYNC_REGISTER_CODE.trim()) {
+      const providedCode = String(body.registerCode || '').trim();
+      if (providedCode !== env.SYNC_REGISTER_CODE.trim()) {
+        return jsonResponse(
+          { error: { message: '此私人雲端伺服器已開啟註冊保護，請提供有效註冊碼。' } },
+          403
+        );
+      }
+    }
     const username = normalizeUsername(body.username);
     const password = String(body.password || '');
     const errMsg = validateCredentials(username, password);

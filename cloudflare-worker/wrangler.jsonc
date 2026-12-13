@@ -18,12 +18,14 @@
     {
       "binding": "SYNC_DB",
       "database_name": "bitepulse-sync",
+      // 部署前請替換為 `npx wrangler d1 create bitepulse-sync` 產生的真實 database_id（或使用 wrangler.local.jsonc）
       "database_id": "00000000-0000-0000-0000-000000000000"
     }
   ],
   "kv_namespaces": [
     {
       "binding": "QUOTA_KV",
+      // 部署前請替換為 `npx wrangler kv namespace create QUOTA_KV` 產生的真實 namespace id
       "id": "00000000000000000000000000000000"
     }
   ]

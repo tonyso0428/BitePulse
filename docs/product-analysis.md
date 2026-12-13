@@ -87,7 +87,7 @@
 | **语言与搜索** | **默认繁体中文（HK）**，可切换简体中文 / 英文；**输入与搜索必须简繁互通** | 使用 `i18next` 实现三语切换；本地搜索层集成轻量简繁归一化（`opencc-js` 或映射表），在写入与查询时同时生成标准化检索键，输入简体或繁体均可无缝命中 |
 | **视觉风格** | **清爽明快的日常卡片风** | 柔和浅灰底色 + 纯白圆角卡片 + 清爽主题强调色（如薄荷绿/活力橙），避免拥挤与压迫感 |
 | **AI 引擎** | **Google Gemini API** | 在 **Google AI Studio** 申请免费额度 API Key；Phase 2 接入多模态识图、营养表 OCR 与周期建议 |
-| **设备生态** | **Android 手机 + 智能运动手表 / 手环** | Phase 3 通过 **穿戴设备 App→ Android Health Connect** 同步步数与运动消耗，并保留手动补录/直接填卡路里作为兜底 |
+| **设备生态** | **Android 手机 + 智能运动手表 / 手环** | Phase 3 通过 **穿戴设备 App → Android Health Connect** 同步步数与运动消耗，并保留手动补录/直接填卡路里作为兜底 |
 | **技术架构** | **React Native + Expo (TypeScript) + Expo SQLite** | 本地优先一体式架构，使用 **Expo Router** + **Zustand** + **expo-sqlite** |
 
 ---

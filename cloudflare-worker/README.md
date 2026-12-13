@@ -18,14 +18,17 @@
    npx wrangler d1 execute bitepulse-sync --remote --file=./schema.sql
    ```
 
-3. **（可選）設定 AI 邀請碼中轉密鑰**：
+3. **（可選）設定 AI 邀請碼中轉密鑰與私有註冊保護**：
    ```bash
    npx wrangler secret put DASHSCOPE_API_KEY
    npx wrangler secret put INVITE_CODES
+   # 選填：若不希望公開開放在你的私有 Worker 註冊新雲端帳號，可設定註冊保護碼
+   npx wrangler secret put SYNC_REGISTER_CODE
    ```
 
 4. **一鍵部署上線**：
    ```bash
-   npx wrangler deploy
+   # 可複製一份 wrangler.local.jsonc（已被 .gitignore 忽略）填入真實 database_id / kv id 後部署：
+   npx wrangler deploy -c wrangler.local.jsonc
    ```
    部署後獲得網址（例如 `https://bitepulse-ai-proxy.<你的子網域>.workers.dev`），填入 BitePulse App **個人 → 雲端帳號與同步** 即可註冊登入並開啟自動雲端備份！

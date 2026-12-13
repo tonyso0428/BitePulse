@@ -95,8 +95,9 @@ BitePulse 可完全离线使用，或直接填入仅存于本机 SQLite 的个�
 
 ## 项目文档
 
-- [Core 2.0 全量代码审查与架构规范](docs/architecture-spec.md)
+- [Core 2.0 架构设计规范](docs/architecture-spec.md)
 - [产品需求分析与规划报告](docs/product-analysis.md)
+- [香港连锁餐厅新品发掘与营养推敲 SOP](docs/ai-nutrition-discovery-sop.md)
 - [Cloudflare Worker 部署指南](cloudflare-worker/README.md)
 
 ## 数据来源与免责声明

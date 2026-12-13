@@ -95,8 +95,9 @@ You can use BitePulse completely offline or with a direct API key stored only in
 
 ## Documentation
 
-- [Core 2.0 Codebase Audit & Architecture Spec](docs/architecture-spec.md)
+- [Core 2.0 Architecture Specification](docs/architecture-spec.md)
 - [Product Requirements & Analysis](docs/product-analysis.md)
+- [HK Restaurant Nutrition Discovery SOP](docs/ai-nutrition-discovery-sop.md)
 - [Cloudflare Worker Deployment Guide](cloudflare-worker/README.md)
 
 ## Data sources and disclaimer

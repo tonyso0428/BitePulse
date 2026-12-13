@@ -20,6 +20,20 @@ desktop.ini
 *.jks
 *.p12
 *.mobileprovision
+.wrangler/
+.dev.vars
+cloudflare-worker/.wrangler/
+cloudflare-worker/.dev.vars
+cloudflare-worker/wrangler.local.*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.db
+*.db-*
+*.xlsx
+*.xls
+.superpowers/
+docs/superpowers/
 
 # Logs
 logs/
