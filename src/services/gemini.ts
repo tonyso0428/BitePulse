@@ -345,7 +345,7 @@ const FOOD_TABLE_ARRAY_SCHEMA = {
 };
 
 export const TABLE_SCREENSHOT_EXTRACTION_PROMPT =
-  '提取圖片中營養表格的每一列食物，只輸出純JSON陣列：[{"name":"","brand":null,"serving_label":"1 份","serving_grams":100,"calories":0,"protein":0,"carbs":0,"fat":0,"fiber":0,"sodium":0,"sugar":0}]。保留圖中數字（食鹽g轉鈉mg，kJ轉kcal），若有單項與總計列則忽略總計列，勿輸出多餘文字。';
+  '提取圖片中營養表格的每一列食物，只輸出純JSON陣列：[{"name":"","brand":"","serving_label":"1 份","serving_grams":100,"calories":0,"protein":0,"carbs":0,"fat":0,"fiber":0,"sodium":0,"sugar":0}]。保留圖中數字（食鹽g轉鈉mg，kJ轉kcal），若有單項與總計列則忽略總計列，勿輸出多餘文字。';
 
 /**
  * 5. 極速表格截圖提取（僅做純表格提取，不作額外推理）

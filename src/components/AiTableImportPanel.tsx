@@ -198,6 +198,12 @@ export function AiTableImportPanel({ onComplete }: { onComplete: () => void }) {
           sg = round1(tmp);
         }
 
+        const rawLabel = d.servingLabel.trim();
+        const pureWeightMatch = rawLabel.match(/^\d+(?:\.\d+)?\s*(ml|毫升|g|克)$/i);
+        const syncedLabel = pureWeightMatch
+          ? `${grams}${/ml|毫升/i.test(pureWeightMatch[1]) ? 'ml' : 'g'}`
+          : rawLabel || `${grams}g`;
+
         const saved = await saveCustomFood({
           name_tc: cleanName,
           name_sc: cleanName,
@@ -206,7 +212,7 @@ export function AiTableImportPanel({ onComplete }: { onComplete: () => void }) {
           category: 'AI 表格匯入',
           custom_group: null,
           barcode: null,
-          serving_label: d.servingLabel.trim() || `${grams}g`,
+          serving_label: syncedLabel,
           serving_grams: grams,
           calories: Math.round(toCleanDraftNum(d.calories)),
           protein: round1(toCleanDraftNum(d.protein)),

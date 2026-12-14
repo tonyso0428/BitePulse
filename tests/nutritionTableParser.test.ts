@@ -123,3 +123,92 @@ test('parseNutritionTableText handles RFC-4180 quoted CSV cells containing comma
   assert.equal(items[0].calories, 590);
   assert.equal(items[0].protein, 41.5);
 });
+
+test('HK 1+7 table preserves Total Fat and Total Sugar without being overwritten by Saturated/Trans Fat or Added Sugars, and drops merged/indexed summary row', () => {
+  const matrix = [
+    ['整餐熱量: 1348 kcal', '總蛋白質: 62.6g'],
+    [
+      '#',
+      '食物名稱',
+      '克重',
+      '熱量 (kcal)',
+      '蛋白質 (g)',
+      '碳水化合物 (g)',
+      '總脂肪 (g)',
+      '飽和脂肪 (g)',
+      '反式脂肪 (g)',
+      '膳食纖維 (g)',
+      '糖 g',
+      '添加糖 (g)',
+      '鈉 (mg)',
+      '%NRV',
+    ],
+    ['1', '鐵觀音芝士肉鬆雞蛋仔', '195g', '2426 kJ / 580 kcal', '20.1', '72.4', '22.8', '8.4', '0', '2.2', '27.5', '0', '食鹽 1.9g', '29%'],
+    ['2', '無糖鐵觀音冷泡茶', '500ml', '0', '0', '0', '0', '0', '0', '0', '0', '0', '15', '1%'],
+    ['全餐合計：', '', '695g', '580', '20.1', '72.4', '22.8', '8.4', '0', '2.2', '27.5', '0', '762', '30%'],
+  ];
+
+  const items = parseNutritionTableRows(matrix);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].name, '鐵觀音芝士肉鬆雞蛋仔');
+  assert.equal(items[0].serving_grams, 195);
+  assert.equal(items[0].calories, 580);
+  assert.equal(items[0].fat, 22.8);
+  assert.equal(items[0].sugar, 27.5);
+  assert.equal(items[0].sodium, 747); // 1.9g salt * 393.4
+});
+
+test('parses Markdown bulleted Key-Value nutrition list including fat, sodium, sugar, and single-hyphen GFM dividers', () => {
+  const bulleted = `
+- 食物名稱: 港式叉燒滑蛋飯（少飯）
+- 份量: 420g
+- 熱量: 685 kcal
+- 蛋白質: 31.5g
+- 碳水: 74g
+- 脂肪: 28.2g
+  - 飽和脂肪: 9.1g
+  - 反式脂肪: 0g
+- 膳食纖維: 1.8g
+- 鈉: 1380mg
+- 糖: 12.4g
+  - 添加糖: 0g
+  `;
+  const kvItems = parseNutritionTableText(bulleted);
+  assert.equal(kvItems.length, 1);
+  assert.equal(kvItems[0].name, '港式叉燒滑蛋飯（少飯）');
+  assert.equal(kvItems[0].fat, 28.2);
+  assert.equal(kvItems[0].sodium, 1380);
+  assert.equal(kvItems[0].sugar, 12.4);
+
+  const gfm1Hyphen = [
+    '| 品名 | 熱量 | 蛋白 | 碳水 | 脂肪 |',
+    '| - | :- | -: | :-: | - |',
+    '| 水煮蛋 | 72 | 6.3 | 0.4 | 4.8 |',
+  ].join('\n');
+  const mdItems = parseNutritionTableText(gfm1Hyphen);
+  assert.equal(mdItems.length, 1);
+  assert.equal(mdItems[0].name, '水煮蛋');
+  assert.equal(mdItems[0].calories, 72);
+});
+
+test('parseNutritionTableText prefers CSV table over colon preamble lines, and parseAiTableJsonText handles non-JSON or bracketed prose safely', () => {
+  const csvWithPreamble = [
+    '以下是估算結果：',
+    '總熱量：425 kcal',
+    '食物名稱,熱量(kcal),蛋白質(g),碳水(g),脂肪(g)',
+    '烤雞胸沙律,320,38,14,11',
+    '無糖豆漿,105,10.2,5.1,4.8',
+  ].join('\n');
+  const csvItems = parseNutritionTableText(csvWithPreamble);
+  assert.equal(csvItems.length, 2);
+  assert.equal(csvItems[0].name, '烤雞胸沙律');
+  assert.equal(csvItems[1].name, '無糖豆漿');
+
+  assert.deepEqual(parseAiTableJsonText('抱歉，圖片中未見營養表格。'), []);
+
+  const bracketedProse = '[提取結果] [{"name":"茶葉蛋","brand":"null","calories":75,"protein":6.5,"carbs":1.2,"fat":5.0}]';
+  const parsed = parseAiTableJsonText(bracketedProse);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].name, '茶葉蛋');
+  assert.equal(parsed[0].brand, null);
+});

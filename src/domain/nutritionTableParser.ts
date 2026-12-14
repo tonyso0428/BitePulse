@@ -1,4 +1,20 @@
-import { KJ_TO_KCAL_DIVISOR, SALT_GRAM_TO_SODIUM_MG } from './nutrition.ts';
+import {
+  classifyField,
+  cleanBrand,
+  cleanText,
+  type FieldRole,
+  isIndexHeader,
+  isMarkdownDividerRow,
+  isSummaryRowName,
+  NUTRIENT_ROLES,
+  parseCaloriesVal,
+  parseMacroVal,
+  parseServingCell,
+  parseSodiumVal,
+  splitCsvLine,
+} from './nutritionTableCells.ts';
+
+export { isSummaryRowName } from './nutritionTableCells.ts';
 
 export interface ParsedTableFoodItem {
   id: string;
@@ -13,185 +29,6 @@ export interface ParsedTableFoodItem {
   fiber: number;
   sodium: number;
   sugar: number;
-}
-
-type FieldRole =
-  | 'name'
-  | 'brand'
-  | 'serving'
-  | 'calories'
-  | 'protein'
-  | 'carbs'
-  | 'fat'
-  | 'fiber'
-  | 'sodium'
-  | 'salt'
-  | 'sugar';
-
-const NUTRIENT_ROLES: ReadonlySet<FieldRole> = new Set([
-  'calories',
-  'protein',
-  'carbs',
-  'fat',
-  'fiber',
-  'sodium',
-  'salt',
-  'sugar',
-]);
-
-function cleanText(raw: unknown): string {
-  if (raw === null || raw === undefined) return '';
-  return String(raw)
-    .replace(/\*\*|__|`/g, '')
-    .replace(/^\s*\*+\s*|\s*\*+\s*$/g, '')
-    .trim();
-}
-
-export function isSummaryRowName(rawName: string): boolean {
-  const s = cleanText(rawName);
-  if (!s) return false;
-  return /^(?:(總計|总计|合計|合计|小計|小计|總熱量|总热量|總共|总共|整餐合計|整餐總計)(?:\s*[/／(（·\-].*)?|(?:total|subtotal|grand\s*total|sum)(?:\b.*)?)$/i.test(
-    s
-  );
-}
-
-function classifyField(rawLabel: string): FieldRole | null {
-  const s = cleanText(rawLabel);
-  if (!s) return null;
-
-  if (/(膳食纖維|膳食纤维|纖維|纤维|dietary\s*fib(?:er|re)|fib(?:er|re))/i.test(s)) {
-    return 'fiber';
-  }
-  if (/(糖分|糖份|總糖|总糖|添加糖|sugars?|^糖(?:\s*[(（/／].*)?$)/i.test(s)) {
-    return 'sugar';
-  }
-  if (/(蛋白質|蛋白质|蛋白|protein|\bprot\b)/i.test(s)) {
-    return 'protein';
-  }
-  if (/(碳水化合物|碳水|醣類|醣类|carbohydrates?|carbs?)/i.test(s)) {
-    return 'carbs';
-  }
-  if (/(總脂肪|总脂肪|飽和脂肪除外|^脂肪|脂肪\s*[(（]|脂質|脂质|total\s*fat|\bfats?\b|\blipid\b)/i.test(s)) {
-    return 'fat';
-  }
-  if (/(食鹽|食塩|鹽分|盐分|\bsalt\b)/i.test(s)) {
-    return 'salt';
-  }
-  if (/(鈉含量|钠含量|sodium|\bna\b|^鈉|^钠)/i.test(s)) {
-    return 'sodium';
-  }
-  if (/(熱量|热量|卡路里|大卡|千卡|能量|calories|energy|\bkcal\b|\bcal\b|\bkj\b)/i.test(s)) {
-    return 'calories';
-  }
-  if (/(份量|分量|重量|淨重|净重|克數|克数|容量|規格|规格|serving|weight|portion|grams)/i.test(s)) {
-    return 'serving';
-  }
-  if (/(品牌|餐廳|餐厅|連鎖|店家|brand|restaurant|chain)/i.test(s)) {
-    return 'brand';
-  }
-  if (
-    /(食物名稱|食物名称|菜品|菜名|品項|品项|餐品|產品|食品|食物|品名|food\s*name|item\s*name|dish|product|^name$|^food$|^item$)/i.test(
-      s
-    )
-  ) {
-    return 'name';
-  }
-  return null;
-}
-
-function extractBaseNumber(
-  raw: unknown,
-  rangeBias = 0.5
-): { value: number | null; text: string } {
-  if (typeof raw === 'number' && Number.isFinite(raw)) {
-    return { value: Math.max(0, raw), text: String(raw) };
-  }
-  const text = cleanText(raw).replace(/,/g, '');
-  if (!text) return { value: null, text: '' };
-
-  const rangeMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:[-~～–—]|至|to)\s*(\d+(?:\.\d+)?)/i);
-  if (rangeMatch) {
-    const low = Number(rangeMatch[1]);
-    const high = Number(rangeMatch[2]);
-    if (Number.isFinite(low) && Number.isFinite(high) && high >= low) {
-      return { value: low + (high - low) * rangeBias, text };
-    }
-  }
-
-  const singleMatch = text.match(/(?:<\s*|≤\s*|約\s*|~\s*)?(\d+(?:\.\d+)?)/);
-  if (singleMatch) {
-    const v = Number(singleMatch[1]);
-    if (Number.isFinite(v) && v >= 0) {
-      return { value: v, text };
-    }
-  }
-  return { value: null, text };
-}
-
-function parseCaloriesVal(raw: unknown, headerHint = ''): number {
-  const { value, text } = extractBaseNumber(raw, 0.85);
-  if (value === null) return 0;
-  const combined = `${text} ${headerHint}`;
-  const isKj = /\bkj\b|千焦/i.test(combined) && !/kcal|大卡|千卡|卡路里/i.test(text);
-  return Math.round(isKj ? value / KJ_TO_KCAL_DIVISOR : value);
-}
-
-function parseMacroVal(raw: unknown): number {
-  const { value } = extractBaseNumber(raw, 0.5);
-  if (value === null) return 0;
-  return Math.round(value * 10) / 10;
-}
-
-function parseSodiumVal(raw: unknown, isSaltField: boolean, headerHint = ''): number {
-  const { value, text } = extractBaseNumber(raw, 0.5);
-  if (value === null) return 0;
-
-  if (isSaltField) {
-    const isMg = /mg|毫克/i.test(text) || (/mg|毫克/i.test(headerHint) && !/\bg\b|克/i.test(text));
-    const saltGrams = isMg ? value / 1000 : value;
-    return Math.round(saltGrams * SALT_GRAM_TO_SODIUM_MG);
-  }
-
-  const cellHasGrams = /\d+(?:\.\d+)?\s*(?:g|克)(?![a-zA-Z])/i.test(text) && !/mg|毫克/i.test(text);
-  const headerHasGrams =
-    /[(（]\s*(?:g|克)\s*[)）]/i.test(headerHint) && !/mg|毫克/i.test(headerHint);
-  if (cellHasGrams || (headerHasGrams && value < 30)) {
-    return Math.round(value * 1000);
-  }
-  return Math.round(value);
-}
-
-function parseServingCell(raw: unknown): { label: string; grams: number } {
-  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
-    const g = Math.round(raw);
-    return { label: `${g}g`, grams: g };
-  }
-  const text = cleanText(raw);
-  if (!text) return { label: '1 份', grams: 100 };
-
-  const gramMatch = text.match(/(\d+(?:\.\d+)?)\s*(ml|毫升|g|克)\b/i);
-  if (gramMatch) {
-    const g = Math.max(1, Math.round(Number(gramMatch[1])));
-    const isMl = /ml|毫升/i.test(gramMatch[2]);
-    return {
-      label: text.length <= 16 ? text : `${g}${isMl ? 'ml' : 'g'}`,
-      grams: g,
-    };
-  }
-
-  const bareNum = Number(text);
-  if (Number.isFinite(bareNum) && bareNum > 0) {
-    const g = Math.max(1, Math.round(bareNum));
-    return { label: `${g}g`, grams: g };
-  }
-
-  return { label: text.slice(0, 20), grams: 100 };
-}
-
-function isMarkdownDividerRow(cells: unknown[]): boolean {
-  const nonEmpty = cells.map(cleanText).filter(Boolean);
-  if (nonEmpty.length === 0) return false;
-  return nonEmpty.every((c) => /^:?-{2,}:?$/.test(c));
 }
 
 function makeId(index: number): string {
@@ -222,8 +59,9 @@ export function parseNutritionTableRows(
 ): ParsedTableFoodItem[] {
   if (!Array.isArray(rows) || rows.length === 0) return [];
 
-  // 1. Scan first 15 rows for a Horizontal Header Row (>= 2 distinct nutrient columns)
+  // 1. Scan first 15 rows for the best Horizontal Header Row (>= 2 distinct nutrient columns)
   let headerRowIdx = -1;
+  let bestScore = -1;
   let colMap = new Map<number, { role: FieldRole; headerText: string }>();
 
   const scanLimit = Math.min(15, rows.length);
@@ -232,21 +70,30 @@ export function parseNutritionTableRows(
     if (!Array.isArray(row) || isMarkdownDividerRow(row)) continue;
 
     const candidateMap = new Map<number, { role: FieldRole; headerText: string }>();
+    const seenRoles = new Set<FieldRole>();
     const seenNutrients = new Set<FieldRole>();
 
     row.forEach((cell, cIdx) => {
       const text = cleanText(cell);
+      if (!text || /[:：]\s*\d/.test(text)) return;
       const role = classifyField(text);
-      if (role) {
+      if (role && !seenRoles.has(role)) {
+        seenRoles.add(role);
         candidateMap.set(cIdx, { role, headerText: text });
         if (NUTRIENT_ROLES.has(role)) seenNutrients.add(role);
       }
     });
 
     if (seenNutrients.size >= 2) {
-      headerRowIdx = r;
-      colMap = candidateMap;
-      break;
+      const score =
+        seenNutrients.size * 10 +
+        (seenRoles.has('name') ? 5 : 0) +
+        (seenRoles.has('serving') ? 2 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        headerRowIdx = r;
+        colMap = candidateMap;
+      }
     }
   }
 
@@ -255,7 +102,7 @@ export function parseNutritionTableRows(
     if (!hasExplicitNameCol) {
       const headerRow = rows[headerRowIdx] || [];
       for (let c = 0; c < headerRow.length; c++) {
-        if (!colMap.has(c)) {
+        if (!colMap.has(c) && !isIndexHeader(headerRow[c])) {
           colMap.set(c, { role: 'name', headerText: cleanText(headerRow[c]) });
           break;
         }
@@ -291,7 +138,7 @@ export function parseNutritionTableRows(
             if (!rawName) rawName = cleanText(cell);
             break;
           case 'brand':
-            brand = cleanText(cell) || null;
+            brand = cleanBrand(cell);
             break;
           case 'serving':
             serving = parseServingCell(cell);
@@ -328,16 +175,24 @@ export function parseNutritionTableRows(
         sodium = saltSodium;
       }
 
-      // Skip repeated header lines
       if (rawName && classifyField(rawName) === 'name' && calories === 0 && protein === 0) {
         continue;
       }
 
-      const hasNutrients = calories > 0 || protein > 0 || carbs > 0 || fat > 0;
-      if (!rawName && !hasNutrients) continue;
+      const leadingSummaryCell = row
+        .slice(0, 3)
+        .map((cell, idx) => ({ text: cleanText(cell), role: colMap.get(idx)?.role }))
+        .find((c) => (!c.role || !NUTRIENT_ROLES.has(c.role)) && isSummaryRowName(c.text));
 
-      const isSummary = isSummaryRowName(rawName);
-      const finalName = rawName || options?.fallbackName?.trim() || `食物 ${parsedEntries.length + 1}`;
+      const isSummary = isSummaryRowName(rawName) || Boolean(leadingSummaryCell);
+      const hasNutrients = calories > 0 || protein > 0 || carbs > 0 || fat > 0 || sodium > 0;
+      if (!rawName && !isSummary && !hasNutrients) continue;
+
+      const finalName =
+        rawName ||
+        (isSummary ? leadingSummaryCell?.text || '合計' : '') ||
+        options?.fallbackName?.trim() ||
+        `食物 ${parsedEntries.length + 1}`;
 
       parsedEntries.push({
         isSummary,
@@ -374,6 +229,7 @@ export function parseNutritionTableRows(
   let vHasSodium = false;
   let vSaltSodium = 0;
   let vSugar = 0;
+  const filledVerticalRoles = new Set<FieldRole>();
   let matchedNutrients = 0;
 
   for (const row of rows) {
@@ -383,20 +239,20 @@ export function parseNutritionTableRows(
     const valText = cleanText(valCell);
     if (!keyText || !valText) continue;
 
-    // Ignore generic 2-column header like ['營養項目', '每份數值']
     if (/^(營養項目|营养项目|營養素|营养素|項目|项目|nutrient|parameter)$/i.test(keyText)) {
       continue;
     }
 
     const role = classifyField(keyText);
-    if (!role) continue;
+    if (!role || filledVerticalRoles.has(role)) continue;
+    filledVerticalRoles.add(role);
 
     switch (role) {
       case 'name':
-        if (!vName) vName = valText;
+        vName = valText;
         break;
       case 'brand':
-        vBrand = valText || null;
+        vBrand = cleanBrand(valText);
         break;
       case 'serving':
         vServing = parseServingCell(valCell);
@@ -489,7 +345,15 @@ export function parseNutritionTableText(
     if (res.length > 0) return res;
   }
 
-  // 3. Comma-Separated or Key: Value vertical text
+  // 3. Comma-Separated Table (prioritized before Key: Value so intro lines with colons never hijack CSV tables)
+  const commaLines = lines.filter((l) => l.includes(','));
+  if (commaLines.length >= 2) {
+    const csvMatrix = lines.map((l) => splitCsvLine(l));
+    const res = parseNutritionTableRows(csvMatrix, options);
+    if (res.length > 0) return res;
+  }
+
+  // 4. Vertical Key: Value text (including Markdown bulleted lists)
   const hasColonPairs = lines.filter((l) => /[:：]/.test(l)).length >= 2;
   if (hasColonPairs) {
     const kvMatrix = lines
@@ -507,30 +371,6 @@ export function parseNutritionTableText(
   return parseNutritionTableRows(csvMatrix, options);
 }
 
-function splitCsvLine(line: string): string[] {
-  const cells: string[] = [];
-  let current = '';
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        current += '"';
-        i++;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (ch === ',' && !inQuotes) {
-      cells.push(current.trim());
-      current = '';
-    } else {
-      current += ch;
-    }
-  }
-  cells.push(current.trim());
-  return cells;
-}
-
 export function normalizeAiExtractedTableItems(
   rawItems: unknown[],
   options?: { fallbackName?: string }
@@ -544,7 +384,7 @@ export function normalizeAiExtractedTableItems(
     const obj = raw as Record<string, unknown>;
 
     const rawName = cleanText(obj.name ?? obj.name_tc ?? obj.food ?? obj.item ?? '');
-    const brandRaw = cleanText(obj.brand ?? obj.brand_or_chain ?? '');
+    const brand = cleanBrand(obj.brand ?? obj.brand_or_chain ?? '');
     const servingFromLabel = obj.serving_label ? parseServingCell(obj.serving_label) : null;
     const servingFromGrams =
       obj.serving_grams !== undefined && obj.serving_grams !== null
@@ -558,8 +398,7 @@ export function normalizeAiExtractedTableItems(
         ? servingFromLabel.grams
         : servingFromGrams?.grams ?? 100;
     const servingLabel =
-      cleanText(obj.serving_label) ||
-      (servingFromGrams ? servingFromGrams.label : '1 份');
+      cleanText(obj.serving_label) || (servingFromGrams ? servingFromGrams.label : '1 份');
 
     const calories = parseCaloriesVal(obj.calories ?? obj.kcal ?? obj.energy ?? 0);
     const protein = parseMacroVal(obj.protein ?? 0);
@@ -583,7 +422,7 @@ export function normalizeAiExtractedTableItems(
       item: {
         id: makeId(entries.length),
         name: rawName || options?.fallbackName?.trim() || `食物 ${entries.length + 1}`,
-        brand: brandRaw || null,
+        brand,
         serving_label: servingLabel,
         serving_grams: servingGrams,
         calories,
@@ -617,33 +456,40 @@ export function parseAiTableJsonText(
     clean = fencedMatch[1].trim();
   }
 
-  const firstBracket = clean.indexOf('[');
+  const candidates: string[] = [];
+  const arrayObjMatch = clean.search(/\[\s*\{/);
   const lastBracket = clean.lastIndexOf(']');
+  if (arrayObjMatch !== -1 && lastBracket > arrayObjMatch) {
+    candidates.push(clean.slice(arrayObjMatch, lastBracket + 1));
+  }
+  const firstBracket = clean.indexOf('[');
+  if (firstBracket !== -1 && lastBracket > firstBracket && firstBracket !== arrayObjMatch) {
+    candidates.push(clean.slice(firstBracket, lastBracket + 1));
+  }
   const firstBrace = clean.indexOf('{');
   const lastBrace = clean.lastIndexOf('}');
-
-  let jsonSlice = clean;
-  if (
-    firstBracket !== -1 &&
-    lastBracket > firstBracket &&
-    (firstBrace === -1 || firstBracket < firstBrace)
-  ) {
-    jsonSlice = clean.slice(firstBracket, lastBracket + 1);
-  } else if (firstBrace !== -1 && lastBrace > firstBrace) {
-    jsonSlice = clean.slice(firstBrace, lastBrace + 1);
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    candidates.push(clean.slice(firstBrace, lastBrace + 1));
   }
 
-  const parsed: unknown = JSON.parse(jsonSlice);
-  if (Array.isArray(parsed)) {
-    return normalizeAiExtractedTableItems(parsed, options);
-  }
-  if (parsed && typeof parsed === 'object') {
-    const obj = parsed as Record<string, unknown>;
-    const candidateArray = obj.items ?? obj.foods ?? obj.rows ?? obj.data;
-    if (Array.isArray(candidateArray)) {
-      return normalizeAiExtractedTableItems(candidateArray, options);
+  for (const slice of candidates) {
+    try {
+      const parsed: unknown = JSON.parse(slice);
+      if (Array.isArray(parsed)) {
+        return normalizeAiExtractedTableItems(parsed, options);
+      }
+      if (parsed && typeof parsed === 'object') {
+        const obj = parsed as Record<string, unknown>;
+        const candidateArray = obj.items ?? obj.foods ?? obj.rows ?? obj.data;
+        if (Array.isArray(candidateArray)) {
+          return normalizeAiExtractedTableItems(candidateArray, options);
+        }
+        return normalizeAiExtractedTableItems([obj], options);
+      }
+    } catch {
+      // Try next JSON slice candidate
     }
-    return normalizeAiExtractedTableItems([obj], options);
   }
-  return [];
+
+  return parseNutritionTableText(clean, options);
 }
