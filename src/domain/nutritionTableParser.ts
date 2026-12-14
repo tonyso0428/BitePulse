@@ -503,8 +503,32 @@ export function parseNutritionTableText(
     if (res.length > 0) return res;
   }
 
-  const csvMatrix = lines.map((l) => l.split(',').map((c) => c.trim()));
+  const csvMatrix = lines.map((l) => splitCsvLine(l));
   return parseNutritionTableRows(csvMatrix, options);
+}
+
+function splitCsvLine(line: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
 }
 
 export function normalizeAiExtractedTableItems(
@@ -574,4 +598,52 @@ export function normalizeAiExtractedTableItems(
   }
 
   return deduplicateSummaryItems(entries, options?.fallbackName);
+}
+
+export function parseAiTableJsonText(
+  rawText: string,
+  options?: { fallbackName?: string }
+): ParsedTableFoodItem[] {
+  let clean = (rawText || '')
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  if (!clean) return [];
+
+  const fencedMatch = clean.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fencedMatch?.[1]) {
+    clean = fencedMatch[1].trim();
+  }
+
+  const firstBracket = clean.indexOf('[');
+  const lastBracket = clean.lastIndexOf(']');
+  const firstBrace = clean.indexOf('{');
+  const lastBrace = clean.lastIndexOf('}');
+
+  let jsonSlice = clean;
+  if (
+    firstBracket !== -1 &&
+    lastBracket > firstBracket &&
+    (firstBrace === -1 || firstBracket < firstBrace)
+  ) {
+    jsonSlice = clean.slice(firstBracket, lastBracket + 1);
+  } else if (firstBrace !== -1 && lastBrace > firstBrace) {
+    jsonSlice = clean.slice(firstBrace, lastBrace + 1);
+  }
+
+  const parsed: unknown = JSON.parse(jsonSlice);
+  if (Array.isArray(parsed)) {
+    return normalizeAiExtractedTableItems(parsed, options);
+  }
+  if (parsed && typeof parsed === 'object') {
+    const obj = parsed as Record<string, unknown>;
+    const candidateArray = obj.items ?? obj.foods ?? obj.rows ?? obj.data;
+    if (Array.isArray(candidateArray)) {
+      return normalizeAiExtractedTableItems(candidateArray, options);
+    }
+    return normalizeAiExtractedTableItems([obj], options);
+  }
+  return [];
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   normalizeAiExtractedTableItems,
+  parseAiTableJsonText,
   parseNutritionTableRows,
   parseNutritionTableText,
 } from '../src/domain/nutritionTableParser.ts';
@@ -93,4 +94,32 @@ test('normalizes AI screenshot JSON items and drops summary row when individual 
   assert.equal(normalized[0].name, '叉燒飯');
   assert.equal(normalized[0].calories, 680);
   assert.equal(normalized[0].sodium, 1280);
+});
+
+test('parseAiTableJsonText extracts fenced JSON arrays, wrapped { items } objects, and single objects', () => {
+  const fencedArray = '好的，以下是提取結果：\n```json\n[{"name":"鮮蝦雲吞麵","calories":"460 kcal","protein":24,"carbs":58,"fat":12,"sodium":"1520mg"},{"name":"總計","calories":460,"protein":24,"carbs":58,"fat":12,"sodium":1520}]\n```';
+  const res1 = parseAiTableJsonText(fencedArray);
+  assert.equal(res1.length, 1);
+  assert.equal(res1[0].name, '鮮蝦雲吞麵');
+  assert.equal(res1[0].calories, 460);
+  assert.equal(res1[0].sodium, 1520);
+
+  const wrappedObj = '{"items":[{"name":"凍檸茶（少甜）","serving_label":"1 杯 (350ml)","calories":95,"carbs":23,"sugar":21}]}';
+  const res2 = parseAiTableJsonText(wrappedObj);
+  assert.equal(res2.length, 1);
+  assert.equal(res2[0].name, '凍檸茶（少甜）');
+  assert.equal(res2[0].serving_grams, 350);
+  assert.equal(res2[0].sugar, 21);
+});
+
+test('parseNutritionTableText handles RFC-4180 quoted CSV cells containing commas', () => {
+  const csv = [
+    '食物名稱,熱量(kcal),蛋白質(g),碳水(g),脂肪(g)',
+    '"香煎雞扒飯, 少飯走汁",590,41.5,62.0,18.0',
+  ].join('\n');
+  const items = parseNutritionTableText(csv);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].name, '香煎雞扒飯, 少飯走汁');
+  assert.equal(items[0].calories, 590);
+  assert.equal(items[0].protein, 41.5);
 });

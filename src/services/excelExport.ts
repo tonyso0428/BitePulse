@@ -8,6 +8,11 @@ import {
   getExportDataset,
   importExcelRecords,
 } from '@/src/db/database';
+import {
+  ParsedTableFoodItem,
+  parseNutritionTableRows,
+  parseNutritionTableText,
+} from '@/src/domain/nutritionTableParser';
 import { MealType, UnitMode, WorkoutMode } from '@/src/types/models';
 
 const MEAL_LABELS: Record<MealType, string> = {
@@ -354,5 +359,93 @@ export async function pickAndImportExcelRecords(): Promise<{
     canceled: false,
     fileName: asset.name,
     summary,
+  };
+}
+
+/**
+ * 零 AI / 零 Token 匯入外部 AI 導出的營養表格檔（支援 .xlsx / .xls / .csv / .tsv / .md）
+ */
+export async function pickAndParseFoodTableExcel(): Promise<{
+  canceled: boolean;
+  fileName?: string;
+  items: ParsedTableFoodItem[];
+}> {
+  const picked = await DocumentPicker.getDocumentAsync({
+    type: [
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'application/vnd.ms-excel',
+      'text/csv',
+      'text/comma-separated-values',
+      'text/tab-separated-values',
+      'text/plain',
+      '*/*',
+    ],
+    copyToCacheDirectory: true,
+    multiple: false,
+  });
+
+  if (picked.canceled || !picked.assets || picked.assets.length === 0) {
+    return { canceled: true, items: [] };
+  }
+
+  const asset = picked.assets[0];
+  const fallbackName = asset.name
+    ? asset.name.replace(/\.(xlsx|xls|csv|tsv|txt|md)$/i, '').trim() || undefined
+    : undefined;
+
+  if (/\.(csv|tsv|txt|md)$/i.test(asset.name ?? '')) {
+    try {
+      let rawText = '';
+      try {
+        const res = await fetch(asset.uri);
+        rawText = await res.text();
+      } catch {
+        const legacyFs = await import('expo-file-system/legacy');
+        rawText = await legacyFs.readAsStringAsync(asset.uri);
+      }
+      const cleanText = rawText.replace(/^\uFEFF/, '');
+      const textItems = parseNutritionTableText(cleanText, { fallbackName });
+      if (textItems.length > 0) {
+        return { canceled: false, fileName: asset.name, items: textItems };
+      }
+    } catch {
+      // 若純文字解析失敗則繼續走 XLSX 讀取兜底
+    }
+  }
+
+  let workbook: XLSX.WorkBook;
+  try {
+    const res = await fetch(asset.uri);
+    const arrayBuffer = await res.arrayBuffer();
+    workbook = XLSX.read(new Uint8Array(arrayBuffer), { type: 'array' });
+  } catch {
+    const legacyFs = await import('expo-file-system/legacy');
+    const b64 = await legacyFs.readAsStringAsync(asset.uri, { encoding: 'base64' });
+    workbook = XLSX.read(b64, { type: 'base64' });
+  }
+
+  const allItems: ParsedTableFoodItem[] = [];
+  const batchStamp = Date.now();
+  for (const sheetName of workbook.SheetNames) {
+    const sheet = workbook.Sheets[sheetName];
+    if (!sheet) continue;
+    const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' });
+    const sheetFallback =
+      workbook.SheetNames.length > 1 && !/^sheet\d*$/i.test(sheetName.trim())
+        ? sheetName.trim()
+        : fallbackName;
+    const parsed = parseNutritionTableRows(matrix, { fallbackName: sheetFallback });
+    for (const item of parsed) {
+      allItems.push({
+        ...item,
+        id: `tbl-${batchStamp}-${allItems.length}`,
+      });
+    }
+  }
+
+  return {
+    canceled: false,
+    fileName: asset.name,
+    items: allItems,
   };
 }

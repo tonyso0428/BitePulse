@@ -1,5 +1,9 @@
 import { GoogleGenAI } from '@google/genai';
 import { DateRangeStats } from '@/src/db/database';
+import {
+  ParsedTableFoodItem,
+  parseAiTableJsonText,
+} from '@/src/domain/nutritionTableParser';
 import { calculatePeriodEnergyBalance, WeightTrendPoint } from '@/src/services/tdee';
 import { AppLanguage, DailyNutritionTarget, UserProfile } from '@/src/types/models';
 
@@ -317,4 +321,63 @@ export async function generatePeriodCoaching(params: {
   });
 
   return interaction.output_text?.trim() || '暫時未能生成建議，請稍後重試。';
+}
+
+const FOOD_TABLE_ARRAY_SCHEMA = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: {
+      name: { type: 'string' },
+      brand: { type: 'string' },
+      serving_label: { type: 'string' },
+      serving_grams: { type: 'number' },
+      calories: { type: 'number' },
+      protein: { type: 'number' },
+      carbs: { type: 'number' },
+      fat: { type: 'number' },
+      fiber: { type: 'number' },
+      sodium: { type: 'number' },
+      sugar: { type: 'number' },
+    },
+    required: ['name', 'calories', 'protein', 'carbs', 'fat'],
+  },
+};
+
+export const TABLE_SCREENSHOT_EXTRACTION_PROMPT =
+  '提取圖片中營養表格的每一列食物，只輸出純JSON陣列：[{"name":"","brand":null,"serving_label":"1 份","serving_grams":100,"calories":0,"protein":0,"carbs":0,"fat":0,"fiber":0,"sodium":0,"sugar":0}]。保留圖中數字（食鹽g轉鈉mg，kJ轉kcal），若有單項與總計列則忽略總計列，勿輸出多餘文字。';
+
+/**
+ * 5. 極速表格截圖提取（僅做純表格提取，不作額外推理）
+ */
+export async function extractNutritionTableFromImage(params: {
+  apiKey: string;
+  base64: string;
+  mimeType?: string;
+}): Promise<ParsedTableFoodItem[]> {
+  const client = createClient(params.apiKey);
+  const interaction = await client.interactions.create({
+    model: GEMINI_MODEL,
+    store: false,
+    input: [
+      {
+        type: 'user_input',
+        content: [
+          { type: 'text', text: TABLE_SCREENSHOT_EXTRACTION_PROMPT },
+          {
+            type: 'image',
+            data: params.base64,
+            mime_type: (params.mimeType || 'image/jpeg') as 'image/jpeg',
+          },
+        ],
+      },
+    ],
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: FOOD_TABLE_ARRAY_SCHEMA,
+    },
+  });
+
+  return parseAiTableJsonText(interaction.output_text || '');
 }

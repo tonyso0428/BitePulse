@@ -1,10 +1,16 @@
 import { DateRangeStats } from '@/src/db/database';
 import {
+  ParsedTableFoodItem,
+  parseAiTableJsonText,
+} from '@/src/domain/nutritionTableParser';
+import {
   AIFoodEstimateResult,
   analyzeMealPhoto as geminiAnalyzeMealPhoto,
   estimateRestaurantDish as geminiEstimateRestaurantDish,
+  extractNutritionTableFromImage as geminiExtractNutritionTableFromImage,
   generatePeriodCoaching as geminiGeneratePeriodCoaching,
   ocrNutritionLabel as geminiOcrNutritionLabel,
+  TABLE_SCREENSHOT_EXTRACTION_PROMPT,
 } from '@/src/services/gemini';
 import { calculatePeriodEnergyBalance, WeightTrendPoint } from '@/src/services/tdee';
 import { AIProvider, AppLanguage, DailyNutritionTarget, UserProfile } from '@/src/types/models';
@@ -537,4 +543,34 @@ export async function generatePeriodCoachingUnified(params: {
     prompt,
   });
   return raw.trim();
+}
+
+/**
+ * 極低 Token 營養表格截圖提取：強制關閉深度思考（enable_thinking: false）+ 精簡純表格 JSON 提示詞
+ */
+export async function extractNutritionTableFromImageUnified(params: {
+  profile: UserProfile | null;
+  base64: string;
+  mimeType?: string;
+}): Promise<ParsedTableFoodItem[]> {
+  const config = resolveAIConfig(params.profile);
+  if (config.provider === 'gemini') {
+    return geminiExtractNutritionTableFromImage({
+      apiKey: config.apiKey,
+      base64: params.base64,
+      mimeType: params.mimeType,
+    });
+  }
+
+  const raw = await callOpenAICompatible({
+    config,
+    prompt: TABLE_SCREENSHOT_EXTRACTION_PROMPT,
+    imageBase64: params.base64,
+    imageMime: params.mimeType,
+    expectJson: true,
+    scanDepth: 'fast',
+    imageDetailOverride: 'auto',
+  });
+
+  return parseAiTableJsonText(raw);
 }
