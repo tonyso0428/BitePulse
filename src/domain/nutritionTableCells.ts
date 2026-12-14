@@ -213,8 +213,9 @@ export function parseServingCell(raw: unknown): { label: string; grams: number }
   }
   const text = cleanText(raw);
   if (!text) return { label: '1 份', grams: 100 };
+  const numText = text.replace(/(\d),(\d{3})(?!\d)/g, '$1$2');
 
-  const gramMatch = text.match(/(\d+(?:\.\d+)?)\s*(ml|毫升|g|克)(?![a-zA-Z])/i);
+  const gramMatch = numText.match(/(\d+(?:\.\d+)?)\s*(ml|毫升|g|克)(?![a-zA-Z])/i);
   if (gramMatch) {
     const g = Math.max(1, Math.round(Number(gramMatch[1])));
     const isMl = /ml|毫升/i.test(gramMatch[2]);
@@ -224,7 +225,7 @@ export function parseServingCell(raw: unknown): { label: string; grams: number }
     };
   }
 
-  const bareNum = Number(text);
+  const bareNum = Number(numText);
   if (Number.isFinite(bareNum) && bareNum > 0) {
     const g = Math.max(1, Math.round(bareNum));
     return { label: `${g}g`, grams: g };

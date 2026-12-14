@@ -250,8 +250,10 @@ test('handles thousands commas and name commas in Key:Value lists, unspaced 2426
   const dualUnspaced = parseNutritionTableRows([
     ['食物', '份量', '熱量', '蛋白', '碳水', '脂肪'],
     ['飯糰', '120克', '2426kJ/580kcal', '8g', '40g', '5g'],
+    ['家庭裝無糖茶', '1,250ml', '0kcal', '0g', '0g', '0g'],
   ]);
-  assert.equal(dualUnspaced.length, 1);
+  assert.equal(dualUnspaced.length, 2);
   assert.equal(dualUnspaced[0].serving_grams, 120);
   assert.equal(dualUnspaced[0].calories, 580);
+  assert.equal(dualUnspaced[1].serving_grams, 1250);
 });
