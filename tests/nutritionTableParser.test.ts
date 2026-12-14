@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  normalizeAiExtractedTableItems,
+  parseNutritionTableRows,
+  parseNutritionTableText,
+} from '../src/domain/nutritionTableParser.ts';
+
+test('parses horizontal multi-row Excel matrix with preamble title row and drops trailing Total row', () => {
+  const matrix = [
+    ['香港茶餐廳午餐 AI 營養估算表'],
+    [],
+    ['食物名稱', '品牌', '份量(g)', '熱量 (kcal)', '蛋白質', '碳水', '脂肪', '膳食纖維', '鈉', '糖'],
+    ['手撕雞飯（少飯）', '大快活', '480g', '620 kcal', '42.5g', '68g', '18.2g', '2.5g', '1150mg', '3.5g'],
+    ['鐵觀音芝士肉鬆雞蛋仔', '天仁茗茶 HK', 195, '600-750 kcal', '20.1 g', '72.4 g', '22.8 g', '<0.5g', '0.74g', '27.5g'],
+    ['合計 / Total', '', '675g', '1348 kcal', '62.6g', '140.4g', '41.0g', '3.0g', '1890mg', '31.0g'],
+  ];
+
+  const items = parseNutritionTableRows(matrix);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].name, '手撕雞飯（少飯）');
+  assert.equal(items[0].brand, '大快活');
+  assert.equal(items[0].serving_grams, 480);
+  assert.equal(items[0].calories, 620);
+  assert.equal(items[0].sodium, 1150);
+
+  // Range 600-750 -> conservative 85th pct = 728; sodium '0.74g' -> 740mg; '<0.5g' -> 0.5
+  assert.equal(items[1].name, '鐵觀音芝士肉鬆雞蛋仔');
+  assert.equal(items[1].calories, 728);
+  assert.equal(items[1].fiber, 0.5);
+  assert.equal(items[1].sodium, 740);
+});
+
+test('keeps sole Total row when table has no individual item rows', () => {
+  const matrix = [
+    ['品項', '卡路里', '蛋白質(g)', '碳水(g)', '脂肪(g)'],
+    ['總計', '580', '20.1', '72.4', '22.8'],
+  ];
+  const items = parseNutritionTableRows(matrix, { fallbackName: '自製減脂餐' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].name, '自製減脂餐');
+  assert.equal(items[0].calories, 580);
+});
+
+test('parses vertical 2-column Key-Value table including kJ and salt-in-grams conversion', () => {
+  const matrix = [
+    ['營養項目', '每份數值'],
+    ['食物名稱', '日式無糖茶點'],
+    ['淨重', '120g'],
+    ['能量', '2426 kJ'],
+    ['蛋白質 (Protein)', '15.2 g'],
+    ['碳水化合物', '60.0 g'],
+    ['脂肪 (Fat)', '21.0 g'],
+    ['膳食纖維', '3.1 g'],
+    ['食塩相当量', '1.9 g'],
+    ['糖分', '18.5 g'],
+  ];
+
+  const items = parseNutritionTableRows(matrix, { fallbackName: '匯入食物' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].name, '日式無糖茶點');
+  assert.equal(items[0].serving_grams, 120);
+  assert.equal(items[0].calories, 580); // round(2426 / 4.184)
+  assert.equal(items[0].sodium, 747); // round(1.9 * 393.4)
+  assert.equal(items[0].sugar, 18.5);
+});
+
+test('parses pasted Markdown pipe table and ignores alignment separator rows', () => {
+  const md = `
+以下是幫你推算的營養成分表：
+
+| 菜品 | 熱量 | 蛋白 | 碳水 | 脂肪 | 纖維 | 鈉(mg) | 糖(g) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 烤雞胸沙律 | 320 kcal | 38g | 14g | 11g | 4.5g | 560 | 4g |
+| 無糖豆漿 | 105 kcal | 10.2g | 5.1g | 4.8g | 1.2g | 85 | 1.2g |
+| **總計** | **425 kcal** | **48.2g** | **19.1g** | **15.8g** | **5.7g** | **645** | **5.2g** |
+  `;
+
+  const items = parseNutritionTableText(md);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].name, '烤雞胸沙律');
+  assert.equal(items[0].calories, 320);
+  assert.equal(items[1].name, '無糖豆漿');
+  assert.equal(items[1].protein, 10.2);
+});
+
+test('normalizes AI screenshot JSON items and drops summary row when individual items exist', () => {
+  const normalized = normalizeAiExtractedTableItems([
+    { name: '叉燒飯', calories: '680 kcal', protein: '28g', carbs: 85, fat: 22, sodium: '1280mg' },
+    { name: '合計', calories: 680, protein: 28, carbs: 85, fat: 22, sodium: 1280 },
+  ]);
+  assert.equal(normalized.length, 1);
+  assert.equal(normalized[0].name, '叉燒飯');
+  assert.equal(normalized[0].calories, 680);
+  assert.equal(normalized[0].sodium, 1280);
+});
