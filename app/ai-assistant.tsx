@@ -16,6 +16,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
+import { AiTableImportPanel } from '@/src/components/AiTableImportPanel';
 import { Card } from '@/src/components/Card';
 import { saveCustomFood } from '@/src/db/database';
 import {
@@ -35,7 +36,7 @@ import { useTheme } from '@/src/theme/useTheme';
 import { MealType } from '@/src/types/models';
 import { hapticSelection } from '@/src/utils/haptics';
 
-type AIMode = 'photo' | 'ocr' | 'dish';
+type AIMode = 'photo' | 'ocr' | 'dish' | 'table';
 
 const MEAL_TABS: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 const DEPTH_ORDER: AIScanDepth[] = ['fast', 'balanced', 'deep'];
@@ -66,7 +67,13 @@ export default function AIAssistantScreen() {
   const logFoodItem = useAppStore((s) => s.logFoodItem);
 
   const initialMode: AIMode =
-    params.mode === 'ocr' ? 'ocr' : params.mode === 'dish' ? 'dish' : 'photo';
+    params.mode === 'ocr'
+      ? 'ocr'
+      : params.mode === 'dish'
+      ? 'dish'
+      : params.mode === 'table'
+      ? 'table'
+      : 'photo';
 
   const [mode, setMode] = useState<AIMode>(initialMode);
   const [dishQuery, setDishQuery] = useState(
@@ -262,7 +269,7 @@ export default function AIAssistantScreen() {
 
   // 從首頁選擇「相機現在拍」或「從相冊選擇」進入時自動拉起對應來源；取消後留在 AI 營養助手頁
   useEffect(() => {
-    if (!autoLaunchedRef.current && initialMode !== 'dish') {
+    if (!autoLaunchedRef.current && initialMode !== 'dish' && initialMode !== 'table') {
       if (params.launch === 'camera' || params.autoCamera === '1') {
         autoLaunchedRef.current = true;
         pickImage(true, true);
@@ -379,25 +386,26 @@ export default function AIAssistantScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {!aiReady ? (
+        {!aiReady && mode !== 'table' ? (
           <Card style={styles.warningCard}>
             <Text style={styles.warningTitle}>尚未設定 AI API Key</Text>
             <Text style={styles.warningDesc}>
               請前往「設定」頁選擇「阿里雲百煉（通義千問）」並貼上 API Key（香港直連無限制）。
             </Text>
           </Card>
-        ) : (
+        ) : aiReady ? (
           <Text style={[styles.noteText, { marginBottom: Spacing.sm }]}>
             當前引擎：{providerLabel} · {activeConfig.model}
           </Text>
-        )}
+        ) : null}
 
-        {/* 三大 AI 模式切换 */}
+        {/* 四大 AI 與表格匯入模式切換 */}
         <View style={styles.modeRow}>
           {[
             { id: 'photo' as AIMode, label: '拍照識餐', icon: 'camera-outline' as const },
             { id: 'ocr' as AIMode, label: '營養表 OCR', icon: 'document-text-outline' as const },
             { id: 'dish' as AIMode, label: '新品估算', icon: 'sparkles-outline' as const },
+            { id: 'table' as AIMode, label: '表格匯入', icon: 'grid-outline' as const },
           ].map((item) => {
             const active = mode === item.id;
             return (
@@ -411,7 +419,7 @@ export default function AIAssistantScreen() {
               >
                 <Ionicons
                   name={item.icon}
-                  size={16}
+                  size={15}
                   color={active ? colors.textInverse : colors.textSecondary}
                 />
                 <Text style={[styles.modeBtnText, active && styles.modeBtnTextActive]}>
@@ -422,8 +430,12 @@ export default function AIAssistantScreen() {
           })}
         </View>
 
-        {/* 输入区 */}
-        <Card style={styles.card}>
+        {mode === 'table' ? (
+          <AiTableImportPanel onComplete={() => router.back()} />
+        ) : (
+          <>
+            {/* 输入区 */}
+            <Card style={styles.card}>
           {mode === 'dish' ? (
             <>
               <Text style={styles.label}>輸入餐廳新品或外食菜品名稱</Text>
@@ -701,6 +713,8 @@ export default function AIAssistantScreen() {
             </Pressable>
           </Card>
         )}
+          </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -749,7 +763,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     modeRow: {
       flexDirection: 'row',
-      gap: 8,
+      gap: 6,
       marginBottom: Spacing.md,
     },
     modeBtn: {
@@ -757,8 +771,9 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 5,
-      paddingVertical: 10,
+      gap: 4,
+      paddingVertical: 9,
+      paddingHorizontal: 4,
       borderRadius: Radius.md,
       backgroundColor: colors.surface,
       borderWidth: 1,
@@ -769,7 +784,7 @@ const createStyles = (colors: ThemeColors) =>
       borderColor: colors.primary,
     },
     modeBtnText: {
-      fontSize: 12,
+      fontSize: 11.5,
       fontWeight: '700',
       color: colors.textSecondary,
     },

@@ -113,6 +113,20 @@ export default function FoodEditorScreen() {
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text style={styles.subtitle}>{t('editor.subtitle')}</Text>
 
+        <Pressable
+          style={styles.tableImportBanner}
+          onPress={() => router.replace({ pathname: '/ai-assistant', params: { mode: 'table' } })}
+        >
+          <Ionicons name="grid-outline" size={18} color={colors.primaryDark} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.tableImportTitle}>從外部 AI 表格 / 截圖快速匯入</Text>
+            <Text style={styles.tableImportSub}>
+              支援 Excel (.xlsx/.csv) 零 Token 匯入、貼上文字表格或極速截圖提取
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.primaryDark} />
+        </Pressable>
+
         <Card style={styles.card}>
           <Text style={styles.label}>{t('editor.nameLabel')} *</Text>
           <TextInput
@@ -305,6 +319,28 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 12,
       color: colors.textMuted,
       marginBottom: Spacing.md,
+    },
+    tableImportBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      backgroundColor: colors.primaryLight,
+      borderWidth: 1,
+      borderColor: colors.primary,
+      borderRadius: Radius.md,
+      paddingHorizontal: 12,
+      paddingVertical: 11,
+      marginBottom: Spacing.md,
+    },
+    tableImportTitle: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.primaryDark,
+    },
+    tableImportSub: {
+      fontSize: 11,
+      color: colors.textSecondary,
+      marginTop: 2,
     },
     card: {
       marginBottom: Spacing.lg,
