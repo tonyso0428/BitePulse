@@ -41,6 +41,7 @@ export function cleanBrand(raw: unknown): string | null {
 function stripLabelDecorations(raw: unknown): string {
   return cleanText(raw)
     .replace(/^\s*(?:[-*•·▪▸>]+|\d+[.)、])\s*/, '')
+    .replace(/[:：]+$/, '')
     .trim();
 }
 
@@ -102,7 +103,11 @@ export function classifyField(rawLabel: string): FieldRole | null {
   if (/(鈉含量|钠含量|sodium|\bna\b|^鈉|^钠)/i.test(s)) {
     return 'sodium';
   }
-  if (/(熱量|热量|卡路里|大卡|千卡|能量|calories|energy|\bkcal\b|\bcal\b|\bkj\b)/i.test(s)) {
+  if (
+    /(熱量|热量|卡路里|大卡|千卡|能量|calories|energy|(?:^|[^a-zA-Z])(?:kcal|cal|kj)(?![a-zA-Z]))/i.test(
+      s
+    )
+  ) {
     return 'calories';
   }
   if (
@@ -156,7 +161,8 @@ export function extractBaseNumber(
 
 export function parseCaloriesVal(raw: unknown, headerHint = ''): number {
   const rawStr = cleanText(raw).replace(/,/g, '');
-  if (/\bkj\b|千焦/i.test(rawStr) && /kcal|千卡|大卡|卡路里/i.test(rawStr)) {
+  const kjRe = /(?:^|[^a-zA-Z])kj(?![a-zA-Z])|千焦/i;
+  if (kjRe.test(rawStr) && /kcal|千卡|大卡|卡路里/i.test(rawStr)) {
     const kcalSegment = rawStr.match(
       /(\d+(?:\.\d+)?(?:\s*(?:[-~～–—]|至|to)\s*\d+(?:\.\d+)?)?)\s*(?:kcal|千卡|大卡|卡路里)/i
     );
@@ -169,7 +175,7 @@ export function parseCaloriesVal(raw: unknown, headerHint = ''): number {
   const { value, text } = extractBaseNumber(raw, 0.85);
   if (value === null) return 0;
   const combined = `${text} ${headerHint}`;
-  const isKj = /\bkj\b|千焦/i.test(combined) && !/kcal|大卡|千卡|卡路里/i.test(text);
+  const isKj = kjRe.test(combined) && !/kcal|大卡|千卡|卡路里/i.test(text);
   return Math.round(isKj ? value / KJ_TO_KCAL_DIVISOR : value);
 }
 
@@ -208,7 +214,7 @@ export function parseServingCell(raw: unknown): { label: string; grams: number }
   const text = cleanText(raw);
   if (!text) return { label: '1 份', grams: 100 };
 
-  const gramMatch = text.match(/(\d+(?:\.\d+)?)\s*(ml|毫升|g|克)\b/i);
+  const gramMatch = text.match(/(\d+(?:\.\d+)?)\s*(ml|毫升|g|克)(?![a-zA-Z])/i);
   if (gramMatch) {
     const g = Math.max(1, Math.round(Number(gramMatch[1])));
     const isMl = /ml|毫升/i.test(gramMatch[2]);

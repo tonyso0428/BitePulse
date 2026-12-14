@@ -237,7 +237,7 @@ export function parseNutritionTableRows(
     const keyText = cleanText(row[0]);
     const valCell = row[1];
     const valText = cleanText(valCell);
-    if (!keyText || !valText) continue;
+    if (!keyText || !valText || /[:：]\s*\S/.test(keyText)) continue;
 
     if (/^(營養項目|营养项目|營養素|营养素|項目|项目|nutrient|parameter)$/i.test(keyText)) {
       continue;
@@ -345,8 +345,8 @@ export function parseNutritionTableText(
     if (res.length > 0) return res;
   }
 
-  // 3. Comma-Separated Table (prioritized before Key: Value so intro lines with colons never hijack CSV tables)
-  const commaLines = lines.filter((l) => l.includes(','));
+  // 3. Comma-Separated Table (ignore intra-number thousands commas so Key: Value lists are not split)
+  const commaLines = lines.filter((l) => l.replace(/\d,\d{3}(?!\d)/g, '').includes(','));
   if (commaLines.length >= 2) {
     const csvMatrix = lines.map((l) => splitCsvLine(l));
     const res = parseNutritionTableRows(csvMatrix, options);

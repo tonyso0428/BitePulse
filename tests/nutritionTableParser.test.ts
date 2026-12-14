@@ -212,3 +212,46 @@ test('parseNutritionTableText prefers CSV table over colon preamble lines, and p
   assert.equal(parsed[0].name, '茶葉蛋');
   assert.equal(parsed[0].brand, null);
 });
+
+test('handles thousands commas and name commas in Key:Value lists, unspaced 2426kJ, Chinese 克/毫升 serving weights, and trailing colons in 2-col tables', () => {
+  const kvThousands = [
+    '品項: 叉燒飯, 少飯',
+    '份量: 1碗 (380克)',
+    '熱量: 1,150 kcal',
+    '蛋白質: 32g',
+    '碳水: 125g',
+    '脂肪: 56g',
+    '鈉: 1,450 mg',
+  ].join('\n');
+  const kvRes = parseNutritionTableText(kvThousands);
+  assert.equal(kvRes.length, 1);
+  assert.equal(kvRes[0].name, '叉燒飯, 少飯');
+  assert.equal(kvRes[0].serving_grams, 380);
+  assert.equal(kvRes[0].calories, 1150);
+  assert.equal(kvRes[0].protein, 32);
+  assert.equal(kvRes[0].sodium, 1450);
+
+  const verticalUnspacedKj = [
+    ['Name:', '特濃茶飲'],
+    ['容量：', '1杯 (350毫升)'],
+    ['能量：', '2426kJ'],
+    ['蛋白質：', '4.2g'],
+    ['碳水：', '45g'],
+    ['脂肪：', '9.5g'],
+    ['糖：', '18.5g'],
+  ];
+  const vRes = parseNutritionTableRows(verticalUnspacedKj);
+  assert.equal(vRes.length, 1);
+  assert.equal(vRes[0].name, '特濃茶飲');
+  assert.equal(vRes[0].serving_grams, 350);
+  assert.equal(vRes[0].calories, 580);
+  assert.equal(vRes[0].sugar, 18.5);
+
+  const dualUnspaced = parseNutritionTableRows([
+    ['食物', '份量', '熱量', '蛋白', '碳水', '脂肪'],
+    ['飯糰', '120克', '2426kJ/580kcal', '8g', '40g', '5g'],
+  ]);
+  assert.equal(dualUnspaced.length, 1);
+  assert.equal(dualUnspaced[0].serving_grams, 120);
+  assert.equal(dualUnspaced[0].calories, 580);
+});
