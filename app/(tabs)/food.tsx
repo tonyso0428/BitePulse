@@ -22,6 +22,7 @@ import {
   searchFoods,
   toggleFoodPinned,
 } from '@/src/db/database';
+import { resolveMealTypeForFood } from '@/src/domain/mealInference';
 import { getLocalizedFoodName } from '@/src/i18n';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
@@ -47,6 +48,7 @@ export default function FoodLibraryScreen() {
   const lang = useAppStore((s) => s.profile?.language ?? 'zh-HK');
   const selectedMealType = useAppStore((s) => s.selectedMealType);
   const setSelectedMealType = useAppStore((s) => s.setSelectedMealType);
+  const syncMealTypeToCurrentTime = useAppStore((s) => s.syncMealTypeToCurrentTime);
   const logFoodItem = useAppStore((s) => s.logFoodItem);
   const mealPresets = useAppStore((s) => s.mealPresets);
   const applyMealPreset = useAppStore((s) => s.applyMealPreset);
@@ -95,13 +97,23 @@ export default function FoodLibraryScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      syncMealTypeToCurrentTime();
       loadFoods();
-    }, [loadFoods])
+    }, [loadFoods, syncMealTypeToCurrentTime])
   );
 
   const handleQuickLog = async (food: FoodItem) => {
     hapticSuccess();
-    await logFoodItem({ food, quantity: 1, unitMode: 'serving' });
+    const targetMeal = resolveMealTypeForFood({
+      food: {
+        name: food.name_tc || food.name_sc || food.name_en,
+        category: food.category,
+        servingLabel: food.serving_label,
+      },
+      currentMeal: selectedMealType,
+      isManualMeal: true,
+    });
+    await logFoodItem({ food, mealType: targetMeal, quantity: 1, unitMode: 'serving' });
     setLastLoggedId(food.id);
     setTimeout(() => setLastLoggedId(null), 900);
     await loadFoods();

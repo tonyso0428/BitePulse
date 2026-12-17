@@ -26,6 +26,7 @@ import {
   getOrderModifierGroups,
   OrderModifierGroup,
 } from '@/src/services/orderModifiers';
+import { resolveMealTypeForFood } from '@/src/domain/mealInference';
 import { isSuspectedSodiumSugarSwap } from '@/src/domain/nutrition';
 import { scaleNutrition } from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
@@ -45,10 +46,10 @@ export default function FoodDetailScreen() {
 
   const lang = useAppStore((s) => s.profile?.language ?? 'zh-HK');
   const selectedMealType = useAppStore((s) => s.selectedMealType);
-  const setSelectedMealType = useAppStore((s) => s.setSelectedMealType);
   const logFoodItem = useAppStore((s) => s.logFoodItem);
 
   const [food, setFood] = useState<FoodItem | null>(null);
+  const [targetMeal, setTargetMeal] = useState<MealType>(selectedMealType);
   const [loading, setLoading] = useState(true);
   const [unitMode, setUnitMode] = useState<UnitMode>('serving');
   const [quantityStr, setQuantityStr] = useState('1');
@@ -75,6 +76,18 @@ export default function FoodDetailScreen() {
     const item = await getFoodById(params.id);
     setFood(item);
     if (item) {
+      const storeState = useAppStore.getState();
+      setTargetMeal(
+        resolveMealTypeForFood({
+          food: {
+            name: item.name_tc || item.name_sc || item.name_en,
+            category: item.category,
+            servingLabel: item.serving_label,
+          },
+          currentMeal: storeState.selectedMealType,
+          isManualMeal: storeState.mealTypeManuallyChosen,
+        })
+      );
       setEditName(getLocalizedFoodName(item, lang));
       setEditServingLabel(item.serving_label);
       setEditServingGrams(String(item.serving_grams));
@@ -254,7 +267,7 @@ export default function FoodDetailScreen() {
     const hasModifiers = (adjusted?.activeLabels.length ?? 0) > 0;
     await logFoodItem({
       food,
-      mealType: selectedMealType,
+      mealType: targetMeal,
       quantity: parsedQty,
       unitMode,
       ...(hasModifiers
@@ -662,12 +675,12 @@ export default function FoodDetailScreen() {
 
               <View style={styles.mealRow}>
                 {MEAL_TABS.map((meal) => {
-                  const active = selectedMealType === meal;
+                  const active = targetMeal === meal;
                   return (
                     <Pressable
                       key={meal}
                       style={[styles.mealChip, active && styles.mealChipActive]}
-                      onPress={() => setSelectedMealType(meal)}
+                      onPress={() => setTargetMeal(meal)}
                     >
                       <Text style={[styles.mealChipText, active && styles.mealChipTextActive]}>
                         {t(`meals.${meal}`)}
@@ -685,7 +698,7 @@ export default function FoodDetailScreen() {
         <View style={styles.footerBar}>
           <Pressable style={styles.confirmBtn} onPress={handleConfirmLog}>
             <Text style={styles.confirmBtnText} numberOfLines={1}>
-              記錄到 {t(`meals.${selectedMealType}`)} · {preview.calories} kcal
+              記錄到 {t(`meals.${targetMeal}`)} · {preview.calories} kcal
               {adjusted && adjusted.activeLabels.length > 0
                 ? `（${adjusted.activeLabels.join('・')}）`
                 : ''}

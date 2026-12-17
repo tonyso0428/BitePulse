@@ -38,6 +38,7 @@ export default function TodayScreen() {
   const selectedDate = useAppStore((s) => s.selectedDate);
   const setSelectedDate = useAppStore((s) => s.setSelectedDate);
   const setSelectedMealType = useAppStore((s) => s.setSelectedMealType);
+  const syncMealTypeToCurrentTime = useAppStore((s) => s.syncMealTypeToCurrentTime);
   const profile = useAppStore((s) => s.profile);
   const foodLogs = useAppStore((s) => s.foodLogs);
   const workoutLogs = useAppStore((s) => s.workoutLogs);
@@ -120,6 +121,7 @@ export default function TodayScreen() {
               style={({ pressed }) => [styles.aiAssistantPill, pressed && styles.btnPressed]}
               onPress={() => {
                 hapticLight();
+                syncMealTypeToCurrentTime(true);
                 router.push('/ai-assistant');
               }}
             >
@@ -152,6 +154,7 @@ export default function TodayScreen() {
             style={({ pressed }) => [styles.actionBtnPrimary, pressed && styles.btnPressed]}
             onPress={() => {
               hapticMedium();
+              syncMealTypeToCurrentTime(true);
               setAiPhotoModalMode('photo');
             }}
           >
@@ -166,6 +169,7 @@ export default function TodayScreen() {
             style={({ pressed }) => [styles.actionBtnSecondary, pressed && styles.btnPressed]}
             onPress={() => {
               hapticLight();
+              syncMealTypeToCurrentTime(true);
               setShowQuickFoodModal(true);
             }}
           >

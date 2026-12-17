@@ -20,6 +20,7 @@ import {
 } from '@/src/components/AiTableDraftItemCard';
 import { Card } from '@/src/components/Card';
 import { saveCustomFood } from '@/src/db/database';
+import { inferMealTypeByTime, isBeverageFood } from '@/src/domain/mealInference';
 import { isSuspectedSodiumSugarSwap, round1 } from '@/src/domain/nutrition';
 import { ParsedTableFoodItem, parseNutritionTableText } from '@/src/domain/nutritionTableParser';
 import { extractNutritionTableFromImageUnified, hasConfiguredAIKey } from '@/src/services/ai';
@@ -57,9 +58,9 @@ export function AiTableImportPanel({ onComplete }: { onComplete: () => void }) {
 
   const profile = useAppStore((s) => s.profile);
   const selectedMealType = useAppStore((s) => s.selectedMealType);
-  const setSelectedMealType = useAppStore((s) => s.setSelectedMealType);
   const logFoodItem = useAppStore((s) => s.logFoodItem);
 
+  const [targetMeal, setTargetMeal] = useState<MealType>(selectedMealType);
   const [drafts, setDrafts] = useState<EditableTableDraft[]>([]);
   const [sourceBadge, setSourceBadge] = useState<string>('');
   const [screenshotUri, setScreenshotUri] = useState<string | null>(null);
@@ -90,6 +91,19 @@ export function AiTableImportPanel({ onComplete }: { onComplete: () => void }) {
     setDrafts((prev) => prev.map((d) => (d.id === id ? { ...d, ...patch } : d)));
   };
 
+  const applyParsedItems = (items: ParsedTableFoodItem[], badge: string) => {
+    setDrafts(toDrafts(items));
+    setSourceBadge(badge);
+    const allDrinks =
+      items.length > 0 &&
+      items.every((it) => isBeverageFood({ name: it.name, servingLabel: it.serving_label }));
+    if (allDrinks) {
+      setTargetMeal('snack');
+    } else if (!useAppStore.getState().mealTypeManuallyChosen) {
+      setTargetMeal(inferMealTypeByTime());
+    }
+  };
+
   const handlePickExcel = async () => {
     try {
       const res = await pickAndParseFoodTableExcel();
@@ -102,8 +116,7 @@ export function AiTableImportPanel({ onComplete }: { onComplete: () => void }) {
         return;
       }
       setScreenshotUri(null);
-      setDrafts(toDrafts(res.items));
-      setSourceBadge(`Excel/CSV · ${res.fileName || '本地解析'} · 0 Token`);
+      applyParsedItems(res.items, `Excel/CSV · ${res.fileName || '本地解析'} · 0 Token`);
     } catch (err) {
       Alert.alert('讀取檔案失敗', err instanceof Error ? err.message : '無法解析此表格檔案。');
     }
@@ -124,8 +137,7 @@ export function AiTableImportPanel({ onComplete }: { onComplete: () => void }) {
       return;
     }
     setScreenshotUri(null);
-    setDrafts(toDrafts(items));
-    setSourceBadge('文字解析 · 0 Token');
+    applyParsedItems(items, '文字解析 · 0 Token');
     setShowPasteBox(false);
   };
 
@@ -175,8 +187,7 @@ export function AiTableImportPanel({ onComplete }: { onComplete: () => void }) {
         Alert.alert('未偵測到營養表格', '請確認截圖中清晰顯示食物營養數據表格。');
         return;
       }
-      setDrafts(toDrafts(items));
-      setSourceBadge(`極速截圖 · 思考 OFF · ${elapsed}s`);
+      applyParsedItems(items, `極速截圖 · 思考 OFF · ${elapsed}s`);
     } catch (err) {
       Alert.alert('截圖提取失敗', err instanceof Error ? err.message : '請檢查網絡或改用 Excel / 貼上文字匯入。');
     } finally {
@@ -229,7 +240,7 @@ export function AiTableImportPanel({ onComplete }: { onComplete: () => void }) {
         if (logToMeal) {
           await logFoodItem({
             food: saved,
-            mealType: selectedMealType,
+            mealType: targetMeal,
             quantity: 1,
             unitMode: 'serving',
           });
@@ -367,12 +378,12 @@ export function AiTableImportPanel({ onComplete }: { onComplete: () => void }) {
           <Text style={styles.sectionLabel}>記錄到餐次</Text>
           <View style={styles.mealRow}>
             {MEAL_TABS.map((meal) => {
-              const active = selectedMealType === meal;
+              const active = targetMeal === meal;
               return (
                 <Pressable
                   key={meal}
                   style={[styles.mealChip, active && styles.mealChipActive]}
-                  onPress={() => setSelectedMealType(meal)}
+                  onPress={() => setTargetMeal(meal)}
                 >
                   <Text style={[styles.mealChipText, active && styles.mealChipTextActive]}>
                     {t(`meals.${meal}`)}
@@ -393,7 +404,7 @@ export function AiTableImportPanel({ onComplete }: { onComplete: () => void }) {
             onPress={() => handleCommit(true)}
           >
             <Text style={styles.primaryCommitText}>
-              確認記入 {t(`meals.${selectedMealType}`)}（已選 {selectedDrafts.length} 項）
+              確認記入 {t(`meals.${targetMeal}`)}（已選 {selectedDrafts.length} 項）
             </Text>
           </Pressable>
 

@@ -17,6 +17,7 @@ import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Card } from '@/src/components/Card';
 import { findFoodByBarcode, saveCustomFood } from '@/src/db/database';
+import { resolveMealTypeForFood } from '@/src/domain/mealInference';
 import { getLocalizedFoodName } from '@/src/i18n';
 import { fetchOpenFoodFactsByBarcode } from '@/src/services/openFoodFacts';
 import { scaleNutrition } from '@/src/services/tdee';
@@ -36,8 +37,9 @@ export default function ScannerScreen() {
 
   const lang = useAppStore((s) => s.profile?.language ?? 'zh-HK');
   const selectedMealType = useAppStore((s) => s.selectedMealType);
-  const setSelectedMealType = useAppStore((s) => s.setSelectedMealType);
   const logFoodItem = useAppStore((s) => s.logFoodItem);
+
+  const [targetMeal, setTargetMeal] = useState<MealType>(selectedMealType);
 
   const [permission, requestPermission] = useCameraPermissions();
   const [torchOn, setTorchOn] = useState(false);
@@ -66,6 +68,18 @@ export default function ScannerScreen() {
       // 1. 优先查本地 SQLite（秒出，支持本地已绑定条码）
       const localMatch = await findFoodByBarcode(code);
       if (localMatch) {
+        const st = useAppStore.getState();
+        setTargetMeal(
+          resolveMealTypeForFood({
+            food: {
+              name: localMatch.name_tc || localMatch.name_sc || localMatch.name_en,
+              category: localMatch.category,
+              servingLabel: localMatch.serving_label,
+            },
+            currentMeal: st.selectedMealType,
+            isManualMeal: st.mealTypeManuallyChosen,
+          })
+        );
         setFoundFood(localMatch);
         setUnitMode('serving');
         setQuantityStr('1');
@@ -81,6 +95,18 @@ export default function ScannerScreen() {
           is_pinned: 0,
           is_one_off: 0,
         });
+        const st = useAppStore.getState();
+        setTargetMeal(
+          resolveMealTypeForFood({
+            food: {
+              name: cached.name_tc || cached.name_sc || cached.name_en,
+              category: cached.category,
+              servingLabel: cached.serving_label,
+            },
+            currentMeal: st.selectedMealType,
+            isManualMeal: st.mealTypeManuallyChosen,
+          })
+        );
         setFoundFood(cached);
         setUnitMode('serving');
         setQuantityStr('1');
@@ -119,7 +145,7 @@ export default function ScannerScreen() {
     if (!foundFood || parsedQty <= 0) return;
     await logFoodItem({
       food: foundFood,
-      mealType: selectedMealType,
+      mealType: targetMeal,
       quantity: parsedQty,
       unitMode,
     });
@@ -229,12 +255,12 @@ export default function ScannerScreen() {
               {/* 餐次选择 */}
               <View style={styles.mealRow}>
                 {MEAL_TABS.map((meal) => {
-                  const active = selectedMealType === meal;
+                  const active = targetMeal === meal;
                   return (
                     <Pressable
                       key={meal}
                       style={[styles.chip, active && styles.chipActive]}
-                      onPress={() => setSelectedMealType(meal)}
+                      onPress={() => setTargetMeal(meal)}
                     >
                       <Text style={[styles.chipText, active && styles.chipTextActive]}>
                         {t(`meals.${meal}`)}
@@ -337,7 +363,7 @@ export default function ScannerScreen() {
               </View>
 
               <Pressable style={styles.confirmBtn} onPress={handleConfirmLog}>
-                <Text style={styles.confirmBtnText}>確認記錄到 {t(`meals.${selectedMealType}`)}</Text>
+                <Text style={styles.confirmBtnText}>確認記錄到 {t(`meals.${targetMeal}`)}</Text>
               </Pressable>
             </Card>
           </ScrollView>

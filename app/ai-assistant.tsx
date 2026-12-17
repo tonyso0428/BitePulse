@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next';
 import { AiTableImportPanel } from '@/src/components/AiTableImportPanel';
 import { Card } from '@/src/components/Card';
 import { saveCustomFood } from '@/src/db/database';
+import { resolveMealTypeForFood } from '@/src/domain/mealInference';
 import {
   AIFoodEstimateResult,
   AIScanDepth,
@@ -61,10 +62,11 @@ export default function AIAssistantScreen() {
 
   const profile = useAppStore((s) => s.profile);
   const selectedMealType = useAppStore((s) => s.selectedMealType);
-  const setSelectedMealType = useAppStore((s) => s.setSelectedMealType);
   const scanDepth = useAppStore((s) => s.aiScanDepth);
   const setScanDepth = useAppStore((s) => s.setAiScanDepth);
   const logFoodItem = useAppStore((s) => s.logFoodItem);
+
+  const [targetMeal, setTargetMeal] = useState<MealType>(selectedMealType);
 
   const initialMode: AIMode =
     params.mode === 'ocr'
@@ -147,6 +149,14 @@ export default function AIAssistantScreen() {
     setLastElapsedSec(Math.round((Date.now() - t0) / 100) / 10);
     setLastUsedDepth(usedDepth);
     setResult(res);
+    const st = useAppStore.getState();
+    setTargetMeal(
+      resolveMealTypeForFood({
+        food: { name: res.name_tc || res.name_sc || res.name_en, servingLabel: res.serving_label },
+        currentMeal: st.selectedMealType,
+        isManualMeal: st.mealTypeManuallyChosen,
+      })
+    );
     // 若用戶在掃描前已填入淨重，優先帶入；否則帶入 AI 偵測到的重量（未掃到則為 100）
     const preWeight = parseFloat(ocrNetWeight.trim());
     if (mode === 'ocr' && Number.isFinite(preWeight) && preWeight > 0) {
@@ -367,7 +377,7 @@ export default function AIAssistantScreen() {
 
     await logFoodItem({
       food: savedFood,
-      mealType: selectedMealType,
+      mealType: targetMeal,
       quantity: 1,
       unitMode: 'serving',
     });
@@ -681,12 +691,12 @@ export default function AIAssistantScreen() {
             <Text style={styles.label}>記錄到餐次</Text>
             <View style={styles.mealRow}>
               {MEAL_TABS.map((meal) => {
-                const active = selectedMealType === meal;
+                const active = targetMeal === meal;
                 return (
                   <Pressable
                     key={meal}
                     style={[styles.mealChip, active && styles.mealChipActive]}
-                    onPress={() => setSelectedMealType(meal)}
+                    onPress={() => setTargetMeal(meal)}
                   >
                     <Text style={[styles.mealChipText, active && styles.mealChipTextActive]}>
                       {t(`meals.${meal}`)}
@@ -709,7 +719,7 @@ export default function AIAssistantScreen() {
             </Pressable>
 
             <Pressable style={styles.confirmBtn} onPress={handleConfirmSaveAndLog}>
-              <Text style={styles.confirmBtnText}>確認記錄到 {t(`meals.${selectedMealType}`)}</Text>
+              <Text style={styles.confirmBtnText}>確認記錄到 {t(`meals.${targetMeal}`)}</Text>
             </Pressable>
           </Card>
         )}

@@ -28,6 +28,7 @@ import {
   upsertWeightLog,
 } from '@/src/db/database';
 import { isValidBodyFatPct } from '@/src/domain/bodyMetrics';
+import { inferMealTypeByTime } from '@/src/domain/mealInference';
 import { AIScanDepth } from '@/src/services/ai';
 import { scheduleAutoCloudSync } from '@/src/services/cloudSync';
 import { syncHealthConnectToday } from '@/src/services/healthConnect';
@@ -63,6 +64,7 @@ interface AppState {
   isReady: boolean;
   selectedDate: string;
   selectedMealType: MealType;
+  mealTypeManuallyChosen: boolean;
   aiScanDepth: AIScanDepth;
   profile: UserProfile | null;
   foodLogs: FoodLog[];
@@ -76,6 +78,7 @@ interface AppState {
   setSelectedDate: (date: string) => Promise<void>;
   shiftSelectedDate: (deltaDays: number) => Promise<void>;
   setSelectedMealType: (meal: MealType) => void;
+  syncMealTypeToCurrentTime: (force?: boolean) => void;
   setAiScanDepth: (depth: AIScanDepth) => void;
   refreshDayData: (date?: string) => Promise<void>;
 
@@ -164,7 +167,8 @@ export const useAppStore = create<AppState>((set, get) => {
   return {
     isReady: false,
     selectedDate: formatDateISO(),
-    selectedMealType: 'lunch',
+    selectedMealType: inferMealTypeByTime(),
+    mealTypeManuallyChosen: false,
     aiScanDepth: 'balanced',
     profile: null,
     foodLogs: [],
@@ -191,6 +195,9 @@ export const useAppStore = create<AppState>((set, get) => {
 
       set({
         isReady: true,
+        selectedMealType: get().mealTypeManuallyChosen
+          ? get().selectedMealType
+          : inferMealTypeByTime(),
         profile,
         foodLogs,
         workoutLogs,
@@ -212,7 +219,13 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setSelectedMealType: (meal: MealType) => {
-      set({ selectedMealType: meal });
+      set({ selectedMealType: meal, mealTypeManuallyChosen: true });
+    },
+
+    syncMealTypeToCurrentTime: (force = false) => {
+      if (force || !get().mealTypeManuallyChosen) {
+        set({ selectedMealType: inferMealTypeByTime(), mealTypeManuallyChosen: false });
+      }
     },
 
     setAiScanDepth: (depth: AIScanDepth) => {
