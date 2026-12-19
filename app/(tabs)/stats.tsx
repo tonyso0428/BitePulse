@@ -88,19 +88,6 @@ export default function StatsScreen() {
     });
   }, [rangeStats, targets, startDate, endDate, workoutRatio]);
 
-  const weeklyEnergy = useMemo(() => {
-    if (!targets) return null;
-    const nowIso = formatDateISO();
-    return calculatePeriodEnergyBalance({
-      dailyBreakdown: recent28Breakdown,
-      startDate: shiftDateISO(nowIso, -6),
-      endDate: nowIso,
-      baseTargetCalories: targets.base_calories,
-      baseTdeeCalories: targets.tdee,
-      workoutCalorieRatio: workoutRatio,
-    });
-  }, [recent28Breakdown, targets, workoutRatio]);
-
   // 本地 0 延遲智能一句話身體總結（對標 Oura / MacroFactor，計入運動配額）
   const localInsight = useMemo(() => {
     if (!rangeStats || !targets || !periodEnergy) return null;
@@ -472,12 +459,11 @@ export default function StatsScreen() {
             />
           )}
 
-          {rangeStats && targets && periodEnergy && weeklyEnergy && (
+          {rangeStats && targets && periodEnergy && (
             <EnergyBalanceSummaryGrid
               rangeStats={rangeStats}
               periodEnergy={periodEnergy}
-              weeklyEnergy={weeklyEnergy}
-              isWeeklyPreset={preset === '7d'}
+              rangePreset={preset}
               proteinTarget={targets.protein}
               workoutCalorieRatio={workoutRatio}
             />

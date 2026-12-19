@@ -32,6 +32,7 @@ test('Core 2.0 modular UI and repository files stay strictly under 500 lines', (
     'src/domain/nutrition.ts',
     'src/domain/nutritionTableCells.ts',
     'src/domain/nutritionTableParser.ts',
+    'src/domain/rangeStatsMetrics.ts',
     ...listDirFiles('src/db/repos', '.ts'),
     ...listDirFiles('src/components/today', '.tsx'),
     ...listDirFiles('src/components/settings', '.tsx'),
