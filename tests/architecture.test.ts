@@ -25,6 +25,8 @@ test('Core 2.0 modular UI and repository files stay strictly under 500 lines', (
     'app/(tabs)/index.tsx',
     'app/profile-setting.tsx',
     'src/db/database.ts',
+    'src/components/AiEstimateRefinerBox.tsx',
+    'src/components/AiModelSelector.tsx',
     'src/components/AiTableDraftItemCard.tsx',
     'src/components/AiTableImportPanel.tsx',
     'src/components/EnergyBalanceSummaryGrid.tsx',

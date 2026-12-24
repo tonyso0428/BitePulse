@@ -176,10 +176,14 @@ export function AiTableImportPanel({ onComplete }: { onComplete: () => void }) {
       setScreenshotUri(manipulated.uri);
       setLoading(true);
       const t0 = Date.now();
+      const st = useAppStore.getState();
       const items = await extractNutritionTableFromImageUnified({
         profile,
         base64: manipulated.base64,
         mimeType: 'image/jpeg',
+        modelSelection: st.aiModelSelection,
+        exhaustedModels: st.exhaustedAiModels,
+        onModelExhausted: st.markAiModelExhausted,
       });
       const elapsed = Math.round((Date.now() - t0) / 100) / 10;
 

@@ -16,9 +16,12 @@ import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
+import { AiEstimateRefinerBox } from '@/src/components/AiEstimateRefinerBox';
+import { AiModelSelector } from '@/src/components/AiModelSelector';
 import { AiTableImportPanel } from '@/src/components/AiTableImportPanel';
 import { Card } from '@/src/components/Card';
 import { saveCustomFood } from '@/src/db/database';
+import { AITaskType } from '@/src/domain/aiModelCatalog';
 import { resolveMealTypeForFood } from '@/src/domain/mealInference';
 import {
   AIFoodEstimateResult,
@@ -29,6 +32,7 @@ import {
   estimateRestaurantDishUnified,
   hasConfiguredAIKey,
   ocrNutritionLabelUnified,
+  refineFoodEstimateUnified,
   resolveAIConfig,
 } from '@/src/services/ai';
 import { useAppStore } from '@/src/stores/useAppStore';
@@ -64,6 +68,11 @@ export default function AIAssistantScreen() {
   const selectedMealType = useAppStore((s) => s.selectedMealType);
   const scanDepth = useAppStore((s) => s.aiScanDepth);
   const setScanDepth = useAppStore((s) => s.setAiScanDepth);
+  const aiModelSelection = useAppStore((s) => s.aiModelSelection);
+  const setAiModelSelection = useAppStore((s) => s.setAiModelSelection);
+  const exhaustedAiModels = useAppStore((s) => s.exhaustedAiModels);
+  const markAiModelExhausted = useAppStore((s) => s.markAiModelExhausted);
+  const resetExhaustedAiModels = useAppStore((s) => s.resetExhaustedAiModels);
   const logFoodItem = useAppStore((s) => s.logFoodItem);
 
   const [targetMeal, setTargetMeal] = useState<MealType>(selectedMealType);
@@ -91,7 +100,9 @@ export default function AIAssistantScreen() {
   const [imageMime, setImageMime] = useState<string>('image/jpeg');
 
   const [loading, setLoading] = useState(false);
+  const [refining, setRefining] = useState(false);
   const [result, setResult] = useState<AIFoodEstimateResult | null>(null);
+  const [previousResult, setPreviousResult] = useState<AIFoodEstimateResult | null>(null);
   const [adjustedGrams, setAdjustedGrams] = useState('');
   const [lastElapsedSec, setLastElapsedSec] = useState<number | null>(null);
   const [lastUsedDepth, setLastUsedDepth] = useState<AIScanDepth>('balanced');
@@ -177,53 +188,7 @@ export default function AIAssistantScreen() {
       .join(' ');
   };
 
-  const runAnalysisWithImage = async (
-    base64: string,
-    mimeType: string,
-    targetMode: AIMode
-  ) => {
-    if (!aiReady) {
-      Alert.alert(
-        '尚未設定 AI API Key',
-        '請先前往「個人 → AI 營養引擎設定」貼上你的 API Key。'
-      );
-      return;
-    }
-
-    const usedDepth = useAppStore.getState().aiScanDepth;
-    const t0 = Date.now();
-    setLoading(true);
-    setResult(null);
-    setLastElapsedSec(null);
-    try {
-      const res =
-        targetMode === 'ocr'
-          ? await ocrNutritionLabelUnified({
-              profile,
-              base64,
-              mimeType,
-              productHint: buildOcrProductHint(),
-              scanDepth: usedDepth,
-            })
-          : await analyzeMealPhotoUnified({
-              profile,
-              base64,
-              mimeType,
-              userHint,
-              scanDepth: usedDepth,
-            });
-      applyNewResult(res, usedDepth, t0);
-    } catch (err) {
-      Alert.alert(
-        'AI 分析失敗',
-        err instanceof Error ? err.message : '請檢查網絡連線與 API Key 是否有效。'
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const pickImage = async (useCamera: boolean, autoAnalyze = false) => {
+  const pickImage = async (useCamera: boolean) => {
     try {
       if (useCamera) {
         const perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -263,29 +228,26 @@ export default function AIAssistantScreen() {
         base64: true,
       });
 
-      const b64 = manipulated.base64 ?? null;
+      // 拍完／選完圖後先保留在 AI 營養助手畫面，讓用戶可填寫菜名、選擇模型與思考深度再開始計算
       setImageUri(manipulated.uri);
-      setImageBase64(b64);
+      setImageBase64(manipulated.base64 ?? null);
       setImageMime('image/jpeg');
       setResult(null);
-
-      if (autoAnalyze && b64 && aiReady) {
-        await runAnalysisWithImage(b64, 'image/jpeg', initialMode);
-      }
+      setPreviousResult(null);
     } catch {
       Alert.alert('讀取圖片失敗', '請重試選取或拍攝圖片。');
     }
   };
 
-  // 從首頁選擇「相機現在拍」或「從相冊選擇」進入時自動拉起對應來源；取消後留在 AI 營養助手頁
+  // 從首頁選擇「相機現在拍」或「從相冊選擇」進入時自動拉起對應來源；拍完後停留在預覽頁待用戶選擇模型與填寫菜名
   useEffect(() => {
     if (!autoLaunchedRef.current && initialMode !== 'dish' && initialMode !== 'table') {
       if (params.launch === 'camera' || params.autoCamera === '1') {
         autoLaunchedRef.current = true;
-        pickImage(true, true);
+        pickImage(true);
       } else if (params.launch === 'library') {
         autoLaunchedRef.current = true;
-        pickImage(false, true);
+        pickImage(false);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -303,7 +265,14 @@ export default function AIAssistantScreen() {
     const t0 = Date.now();
     setLoading(true);
     setResult(null);
+    setPreviousResult(null);
     setLastElapsedSec(null);
+
+    const waterfallOpts = {
+      modelSelection: aiModelSelection,
+      exhaustedModels: exhaustedAiModels,
+      onModelExhausted: markAiModelExhausted,
+    };
 
     try {
       if (mode === 'dish') {
@@ -315,6 +284,7 @@ export default function AIAssistantScreen() {
           profile,
           dishQuery: dishQuery.trim(),
           scanDepth,
+          ...waterfallOpts,
         });
         applyNewResult(res, scanDepth, t0);
       } else {
@@ -330,6 +300,7 @@ export default function AIAssistantScreen() {
                 mimeType: imageMime,
                 productHint: buildOcrProductHint(),
                 scanDepth,
+                ...waterfallOpts,
               })
             : await analyzeMealPhotoUnified({
                 profile,
@@ -337,6 +308,7 @@ export default function AIAssistantScreen() {
                 mimeType: imageMime,
                 userHint,
                 scanDepth,
+                ...waterfallOpts,
               });
         applyNewResult(res, scanDepth, t0);
       }
@@ -348,6 +320,38 @@ export default function AIAssistantScreen() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleRefineEstimate = async (adjustmentText: string) => {
+    if (!displayResult) return;
+    const t0 = Date.now();
+    setRefining(true);
+    try {
+      const refined = await refineFoodEstimateUnified({
+        profile,
+        previousResult: displayResult,
+        userAdjustment: adjustmentText,
+        modelSelection: aiModelSelection,
+        exhaustedModels: exhaustedAiModels,
+        onModelExhausted: markAiModelExhausted,
+      });
+      setPreviousResult(displayResult);
+      applyNewResult(refined, 'fast', t0);
+    } catch (err) {
+      Alert.alert(
+        '微調估算失敗',
+        err instanceof Error ? err.message : '請檢查網絡連線或稍後重試。'
+      );
+    } finally {
+      setRefining(false);
+    }
+  };
+
+  const handleUndoRefine = () => {
+    if (!previousResult) return;
+    setResult(previousResult);
+    setAdjustedGrams(String(previousResult.serving_grams));
+    setPreviousResult(null);
   };
 
   const handleConfirmSaveAndLog = async () => {
@@ -479,15 +483,19 @@ export default function AIAssistantScreen() {
                 <Image source={{ uri: imageUri }} style={styles.previewImage} resizeMode="cover" />
               )}
 
-              <Text style={styles.label}>補充說明（選填，提升準確度）</Text>
+              <Text style={styles.label}>
+                {mode === 'ocr'
+                  ? '商品名稱 / 補充說明（選填，提升辨識準確度）'
+                  : '食物名稱 / 補充說明（選填，先填菜名再按識別更準確）'}
+              </Text>
               <TextInput
                 style={styles.input}
                 value={userHint}
                 onChangeText={setUserHint}
                 placeholder={
                   mode === 'ocr'
-                    ? '例如：日本進口無糖綠茶 500ml'
-                    : '例如：譚仔清湯少米線、走汁、半碗飯'
+                    ? '例如：東方樹葉茉莉花茶 500ml'
+                    : '例如：大快活手撕雞飯、少飯、走汁'
                 }
                 placeholderTextColor={colors.textMuted}
               />
@@ -518,6 +526,17 @@ export default function AIAssistantScreen() {
                 </>
               )}
             </>
+          )}
+
+          {/* AI 模型優先級選擇器（支援自動最強免費額度瀑布流 / 手動指定模型） */}
+          {activeConfig.provider !== 'gemini' && activeConfig.provider !== 'custom_openai' && (
+            <AiModelSelector
+              taskType={(mode === 'ocr' ? 'ocr' : mode === 'dish' ? 'text' : 'vision') as AITaskType}
+              selectedModel={aiModelSelection}
+              exhaustedModels={exhaustedAiModels}
+              onSelectModel={setAiModelSelection}
+              onResetExhausted={resetExhaustedAiModels}
+            />
           )}
 
           {/* 掃描強度與深度思考選擇器（節省時間與 Token） */}
@@ -592,11 +611,16 @@ export default function AIAssistantScreen() {
               <Text style={styles.resultName}>{displayResult.name_tc}</Text>
               <View style={styles.aiBadge}>
                 <Text style={styles.aiBadgeText}>
-                  {mode === 'ocr' ? 'OCR' : AI_SCAN_DEPTH_PRESETS[lastUsedDepth].shortLabel}
+                  {result.used_model || (mode === 'ocr' ? 'OCR' : AI_SCAN_DEPTH_PRESETS[lastUsedDepth].shortLabel)}
                   {lastElapsedSec != null ? ` · ${lastElapsedSec}s` : ''}
                 </Text>
               </View>
             </View>
+            {result.fallback_from && (
+              <Text style={[styles.noteText, { color: colors.accent }]}>
+                ⚡ {result.fallback_from} 額度已滿或限流，已自動切換至 {result.used_model}
+              </Text>
+            )}
             <Text style={styles.resultMeta}>
               {displayResult.brand_or_chain ? `${displayResult.brand_or_chain} · ` : ''}
               {displayResult.serving_label} ({displayResult.serving_grams}
@@ -687,6 +711,13 @@ export default function AIAssistantScreen() {
                 <Text style={styles.macroTag}>糖 {displayResult.sugar}g</Text>
               </View>
             </View>
+
+            <AiEstimateRefinerBox
+              loading={refining}
+              canUndo={previousResult !== null}
+              onRefine={handleRefineEstimate}
+              onUndo={handleUndoRefine}
+            />
 
             <Text style={styles.label}>記錄到餐次</Text>
             <View style={styles.mealRow}>
