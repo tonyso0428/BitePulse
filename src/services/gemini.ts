@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { DateRangeStats } from '@/src/db/database';
+import { SimpleChatMessage, trimChatHistory } from '@/src/domain/aiModelCatalog';
 import {
   ParsedTableFoodItem,
   parseAiTableJsonText,
@@ -25,6 +26,8 @@ export interface AIFoodEstimateResult {
   sugar: number;
   confidence_note: string;
   ocr_basis_is_100g?: boolean;
+  used_model?: string;
+  fallback_from?: string;
 }
 
 const FOOD_NUTRITION_JSON_SCHEMA = {
@@ -380,4 +383,78 @@ export async function extractNutritionTableFromImage(params: {
   });
 
   return parseAiTableJsonText(interaction.output_text || '');
+}
+
+/**
+ * 6. 基於上一版估算結果的輕量純文字微調（不重傳圖片，快速重算 7 項營養）
+ */
+export async function refineFoodEstimate(params: {
+  apiKey: string;
+  previousResult: AIFoodEstimateResult;
+  userAdjustment: string;
+}): Promise<AIFoodEstimateResult> {
+  const client = createClient(params.apiKey);
+  const prompt = [
+    '你是熟悉香港飲食的專業營養師。請根據用戶的實際進食調整說明，修正以下原本的餐點營養估算 JSON。',
+    `原本估算：${JSON.stringify({
+      name_tc: params.previousResult.name_tc,
+      brand_or_chain: params.previousResult.brand_or_chain,
+      serving_label: params.previousResult.serving_label,
+      serving_grams: params.previousResult.serving_grams,
+      calories: params.previousResult.calories,
+      protein: params.previousResult.protein,
+      carbs: params.previousResult.carbs,
+      fat: params.previousResult.fat,
+      fiber: params.previousResult.fiber,
+      sodium: params.previousResult.sodium,
+      sugar: params.previousResult.sugar,
+    })}`,
+    `用戶調整說明：${params.userAdjustment.trim()}`,
+    '請合理調整份量、熱量與各項營養（保持 Atwater 能量合理性，偏減脂保守估算），並在 confidence_note 簡短寫明已按用戶說明調整。只返回符合 Schema 的純 JSON。',
+  ].join('\n');
+
+  const interaction = await client.interactions.create({
+    model: GEMINI_MODEL,
+    store: false,
+    input: prompt,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: FOOD_NUTRITION_JSON_SCHEMA,
+    },
+  });
+
+  return { ...parseFoodResult(interaction.output_text), used_model: GEMINI_MODEL };
+}
+
+/**
+ * 7. 統計頁輕量 AI 隨身對話（簡短自然 1-3 句，低 Token 消耗）
+ */
+export async function chatWithNutritionCoach(params: {
+  apiKey: string;
+  contextSummary: string;
+  history: SimpleChatMessage[];
+  userMessage: string;
+}): Promise<string> {
+  const client = createClient(params.apiKey);
+  const recent = trimChatHistory(params.history, 6)
+    .map((m) => `${m.role === 'user' ? '用戶' : '教練'}：${m.content}`)
+    .join('\n');
+
+  const prompt = [
+    '你是 BitePulse 的隨身營養小助手。請用親切自然的日常聊天口吻（繁體中文），每次只回答 1 到 3 句簡短精準的話（不超過 110 字），絕不寫長篇大論或條列清單。',
+    `【用戶近期數據摘要】\n${params.contextSummary}`,
+    recent ? `【近期對話】\n${recent}` : '',
+    `用戶：${params.userMessage.trim()}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const interaction = await client.interactions.create({
+    model: GEMINI_MODEL,
+    store: false,
+    input: prompt,
+  });
+
+  return interaction.output_text?.trim() || '暫時未能回覆，請再問一次。';
 }

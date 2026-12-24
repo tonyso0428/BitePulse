@@ -66,6 +66,8 @@ interface AppState {
   selectedMealType: MealType;
   mealTypeManuallyChosen: boolean;
   aiScanDepth: AIScanDepth;
+  aiModelSelection: string;
+  exhaustedAiModels: string[];
   profile: UserProfile | null;
   foodLogs: FoodLog[];
   workoutLogs: WorkoutLog[];
@@ -80,6 +82,9 @@ interface AppState {
   setSelectedMealType: (meal: MealType) => void;
   syncMealTypeToCurrentTime: (force?: boolean) => void;
   setAiScanDepth: (depth: AIScanDepth) => void;
+  setAiModelSelection: (modelId: string) => void;
+  markAiModelExhausted: (modelId: string) => void;
+  resetExhaustedAiModels: () => void;
   refreshDayData: (date?: string) => Promise<void>;
 
   logFoodItem: (params: {
@@ -170,6 +175,8 @@ export const useAppStore = create<AppState>((set, get) => {
     selectedMealType: inferMealTypeByTime(),
     mealTypeManuallyChosen: false,
     aiScanDepth: 'balanced',
+    aiModelSelection: 'auto',
+    exhaustedAiModels: [],
     profile: null,
     foodLogs: [],
     workoutLogs: [],
@@ -230,6 +237,23 @@ export const useAppStore = create<AppState>((set, get) => {
 
     setAiScanDepth: (depth: AIScanDepth) => {
       set({ aiScanDepth: depth });
+    },
+
+    setAiModelSelection: (modelId: string) => {
+      set({ aiModelSelection: modelId || 'auto' });
+    },
+
+    markAiModelExhausted: (modelId: string) => {
+      const clean = modelId.trim();
+      if (!clean) return;
+      const prev = get().exhaustedAiModels;
+      if (!prev.includes(clean)) {
+        set({ exhaustedAiModels: [...prev, clean] });
+      }
+    },
+
+    resetExhaustedAiModels: () => {
+      set({ exhaustedAiModels: [] });
     },
 
     refreshDayData: async (date?: string) => {

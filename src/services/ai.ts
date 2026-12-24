@@ -1,15 +1,26 @@
 import { DateRangeStats } from '@/src/db/database';
 import {
+  AITaskType,
+  buildModelWaterfall,
+  classifyDashScopeError,
+  getModelCapability,
+  parseDashScopeSseText,
+  SimpleChatMessage,
+  trimChatHistory,
+} from '@/src/domain/aiModelCatalog';
+import {
   ParsedTableFoodItem,
   parseAiTableJsonText,
 } from '@/src/domain/nutritionTableParser';
 import {
   AIFoodEstimateResult,
   analyzeMealPhoto as geminiAnalyzeMealPhoto,
+  chatWithNutritionCoach as geminiChatWithNutritionCoach,
   estimateRestaurantDish as geminiEstimateRestaurantDish,
   extractNutritionTableFromImage as geminiExtractNutritionTableFromImage,
   generatePeriodCoaching as geminiGeneratePeriodCoaching,
   ocrNutritionLabel as geminiOcrNutritionLabel,
+  refineFoodEstimate as geminiRefineFoodEstimate,
   TABLE_SCREENSHOT_EXTRACTION_PROMPT,
 } from '@/src/services/gemini';
 import { calculatePeriodEnergyBalance, WeightTrendPoint } from '@/src/services/tdee';
@@ -207,7 +218,7 @@ interface OpenAIChatResponse {
   };
 }
 
-function supportsDashScopeThinking(provider: AIProvider): boolean {
+function isDashScopeWaterfallProvider(provider: AIProvider): boolean {
   return (
     provider === 'qwen_intl' ||
     provider === 'qwen_hk' ||
@@ -216,82 +227,182 @@ function supportsDashScopeThinking(provider: AIProvider): boolean {
   );
 }
 
+export interface AIWaterfallOptions {
+  modelSelection?: string;
+  exhaustedModels?: readonly string[];
+  onModelExhausted?: (modelId: string) => void;
+}
+
+interface OpenAICallOutcome {
+  text: string;
+  usedModel: string;
+  fallbackFrom?: string;
+}
+
 async function callOpenAICompatible(params: {
   config: ResolvedAIConfig;
-  prompt: string;
+  taskType: AITaskType;
+  prompt?: string;
+  messages?: Array<{ role: 'system' | 'user' | 'assistant'; content: unknown }>;
   imageBase64?: string;
   imageMime?: string;
   expectJson?: boolean;
   scanDepth?: AIScanDepth;
   imageDetailOverride?: 'low' | 'auto' | 'high';
-}): Promise<string> {
-  const { config, prompt, imageBase64, imageMime = 'image/jpeg', scanDepth = 'balanced' } = params;
+  maxTokens?: number;
+  modelSelection?: string;
+  exhaustedModels?: readonly string[];
+  onModelExhausted?: (modelId: string) => void;
+}): Promise<OpenAICallOutcome> {
+  const {
+    config,
+    taskType,
+    prompt = '',
+    imageBase64,
+    imageMime = 'image/jpeg',
+    scanDepth = 'balanced',
+  } = params;
   if (!config.apiKey) {
     throw new Error('請先在「設定」頁面填入你的 AI API Key。');
   }
 
   const depthCfg = AI_SCAN_DEPTH_PRESETS[scanDepth] ?? AI_SCAN_DEPTH_PRESETS.balanced;
   const imageDetail = params.imageDetailOverride ?? depthCfg.imageDetail;
-
   const endpoint = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
-  const userContent = imageBase64
-    ? [
-        {
-          type: 'image_url',
-          image_url: {
-            url: `data:${imageMime};base64,${imageBase64}`,
-            detail: imageDetail,
-          },
-        },
-        {
-          type: 'text',
-          text: prompt,
-        },
-      ]
-    : prompt;
+  const useWaterfall = isDashScopeWaterfallProvider(config.provider);
 
-  const requestBody: Record<string, unknown> = {
-    model: config.model,
-    temperature: 0.2,
-    messages: [
+  const candidateModels = useWaterfall
+    ? buildModelWaterfall({
+        taskType,
+        preferredModel: params.modelSelection ?? 'auto',
+        exhaustedModels: params.exhaustedModels,
+        fallbackModel: config.model,
+      })
+    : [config.model];
+
+  const baseMessages =
+    params.messages ??
+    [
       {
-        role: 'user',
-        content: userContent,
+        role: 'user' as const,
+        content: imageBase64
+          ? [
+              {
+                type: 'image_url',
+                image_url: {
+                  url: `data:${imageMime};base64,${imageBase64}`,
+                  detail: imageDetail,
+                },
+              },
+              {
+                type: 'text',
+                text: prompt,
+              },
+            ]
+          : prompt,
       },
-    ],
-  };
+    ];
 
-  if (supportsDashScopeThinking(config.provider)) {
-    requestBody.enable_thinking = depthCfg.enableThinking;
-    if (depthCfg.enableThinking && depthCfg.thinkingBudget) {
-      requestBody.thinking_budget = depthCfg.thinkingBudget;
+  let lastErrorMsg = 'AI 未返回有效內容，請重試。';
+  let firstFailedModel: string | undefined;
+
+  for (let i = 0; i < candidateModels.length; i++) {
+    const modelId = candidateModels[i];
+    const cap = getModelCapability(modelId);
+    const modelSupportsThinking = useWaterfall && (cap ? cap.supportsThinking : true);
+    const shouldThink = modelSupportsThinking && depthCfg.enableThinking;
+
+    const requestBody: Record<string, unknown> = {
+      model: modelId,
+      temperature: 0.2,
+      messages: baseMessages,
+    };
+
+    if (params.maxTokens && params.maxTokens > 0) {
+      requestBody.max_tokens = params.maxTokens;
+    }
+
+    if (modelSupportsThinking) {
+      requestBody.enable_thinking = shouldThink;
+      if (shouldThink) {
+        // 百煉官方規範：enable_thinking=true 必須走 stream=true，否則報 400
+        requestBody.stream = true;
+        if (depthCfg.thinkingBudget) {
+          requestBody.thinking_budget = depthCfg.thinkingBudget;
+        }
+      }
+    }
+
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${config.apiKey}`,
+      },
+      body: JSON.stringify(requestBody),
+    });
+
+    if (!response.ok) {
+      let errCode = '';
+      let errMessage = `HTTP ${response.status}`;
+      try {
+        const errData = (await response.json()) as OpenAIChatResponse;
+        errCode = errData.error?.code ?? '';
+        errMessage = errData.error?.message || errMessage;
+      } catch {
+        // 非 JSON 錯誤內文則保留 HTTP 狀態碼
+      }
+      lastErrorMsg = `${modelId} 請求失敗：${errMessage}`;
+
+      const classified = classifyDashScopeError(response.status, errCode, errMessage);
+      if (classified.markExhausted) {
+        params.onModelExhausted?.(modelId);
+      }
+      if (useWaterfall && classified.shouldFallback && i < candidateModels.length - 1) {
+        if (!firstFailedModel) firstFailedModel = modelId;
+        continue;
+      }
+      throw new Error(`AI 請求失敗：${errMessage}`);
+    }
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (requestBody.stream === true || contentType.includes('text/event-stream')) {
+      const sseText = await response.text();
+      const parsedText = parseDashScopeSseText(sseText).trim();
+      if (parsedText) {
+        return {
+          text: parsedText,
+          usedModel: modelId,
+          fallbackFrom: firstFailedModel,
+        };
+      }
+      lastErrorMsg = `${modelId} 流式回應為空`;
+      if (useWaterfall && i < candidateModels.length - 1) {
+        if (!firstFailedModel) firstFailedModel = modelId;
+        continue;
+      }
+      throw new Error('AI 未返回有效內容，請重試。');
+    }
+
+    const data = (await response.json()) as OpenAIChatResponse;
+    const rawContent = data.choices?.[0]?.message?.content;
+    if (typeof rawContent === 'string' && rawContent.trim()) {
+      return { text: rawContent, usedModel: modelId, fallbackFrom: firstFailedModel };
+    }
+    if (Array.isArray(rawContent)) {
+      const joined = rawContent.map((part) => part.text ?? '').join('\n').trim();
+      if (joined) {
+        return { text: joined, usedModel: modelId, fallbackFrom: firstFailedModel };
+      }
+    }
+
+    if (useWaterfall && i < candidateModels.length - 1) {
+      if (!firstFailedModel) firstFailedModel = modelId;
+      continue;
     }
   }
 
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.apiKey}`,
-    },
-    body: JSON.stringify(requestBody),
-  });
-
-  const data = (await response.json()) as OpenAIChatResponse;
-  if (!response.ok) {
-    const errDetail = data.error?.message || `HTTP ${response.status}`;
-    throw new Error(`AI 請求失敗：${errDetail}`);
-  }
-
-  const rawContent = data.choices?.[0]?.message?.content;
-  if (typeof rawContent === 'string') {
-    return rawContent;
-  }
-  if (Array.isArray(rawContent)) {
-    return rawContent.map((part) => part.text ?? '').join('\n');
-  }
-
-  throw new Error('AI 未返回有效內容，請重試。');
+  throw new Error(lastErrorMsg);
 }
 
 const CONSERVATIVE_ESTIMATION_RULE = [
@@ -309,13 +420,15 @@ const DEEP_BREAKDOWN_RULE = [
   '4. 最後按【減脂保守偏高（約 85 分位）】原則定稿，並在 confidence_note 簡要列出主要拆解項與估算假設。',
 ].join('\n');
 
-export async function analyzeMealPhotoUnified(params: {
-  profile: UserProfile | null;
-  base64: string;
-  mimeType?: string;
-  userHint?: string;
-  scanDepth?: AIScanDepth;
-}): Promise<AIFoodEstimateResult> {
+export async function analyzeMealPhotoUnified(
+  params: {
+    profile: UserProfile | null;
+    base64: string;
+    mimeType?: string;
+    userHint?: string;
+    scanDepth?: AIScanDepth;
+  } & AIWaterfallOptions
+): Promise<AIFoodEstimateResult> {
   const config = resolveAIConfig(params.profile);
   const scanDepth: AIScanDepth = params.scanDepth ?? 'balanced';
 
@@ -360,24 +473,34 @@ export async function analyzeMealPhotoUnified(params: {
       .join('\n');
   }
 
-  const raw = await callOpenAICompatible({
+  const outcome = await callOpenAICompatible({
     config,
+    taskType: 'vision',
     prompt,
     imageBase64: params.base64,
     imageMime: params.mimeType,
     expectJson: true,
     scanDepth,
+    modelSelection: params.modelSelection,
+    exhaustedModels: params.exhaustedModels,
+    onModelExhausted: params.onModelExhausted,
   });
-  return extractJsonObject(raw);
+  return {
+    ...extractJsonObject(outcome.text),
+    used_model: outcome.usedModel,
+    fallback_from: outcome.fallbackFrom,
+  };
 }
 
-export async function ocrNutritionLabelUnified(params: {
-  profile: UserProfile | null;
-  base64: string;
-  mimeType?: string;
-  productHint?: string;
-  scanDepth?: AIScanDepth;
-}): Promise<AIFoodEstimateResult> {
+export async function ocrNutritionLabelUnified(
+  params: {
+    profile: UserProfile | null;
+    base64: string;
+    mimeType?: string;
+    productHint?: string;
+    scanDepth?: AIScanDepth;
+  } & AIWaterfallOptions
+): Promise<AIFoodEstimateResult> {
   const config = resolveAIConfig(params.profile);
   const scanDepth: AIScanDepth = params.scanDepth ?? 'balanced';
 
@@ -414,24 +537,33 @@ export async function ocrNutritionLabelUnified(params: {
           .filter(Boolean)
           .join('\n');
 
-  const raw = await callOpenAICompatible({
+  const outcome = await callOpenAICompatible({
     config,
+    taskType: 'ocr',
     prompt,
     imageBase64: params.base64,
     imageMime: params.mimeType,
     expectJson: true,
     scanDepth,
-    // OCR 文字辨識一律維持高解析度細節，避免小字看不清
     imageDetailOverride: 'high',
+    modelSelection: params.modelSelection,
+    exhaustedModels: params.exhaustedModels,
+    onModelExhausted: params.onModelExhausted,
   });
-  return extractJsonObject(raw);
+  return {
+    ...extractJsonObject(outcome.text),
+    used_model: outcome.usedModel,
+    fallback_from: outcome.fallbackFrom,
+  };
 }
 
-export async function estimateRestaurantDishUnified(params: {
-  profile: UserProfile | null;
-  dishQuery: string;
-  scanDepth?: AIScanDepth;
-}): Promise<AIFoodEstimateResult> {
+export async function estimateRestaurantDishUnified(
+  params: {
+    profile: UserProfile | null;
+    dishQuery: string;
+    scanDepth?: AIScanDepth;
+  } & AIWaterfallOptions
+): Promise<AIFoodEstimateResult> {
   const config = resolveAIConfig(params.profile);
   const scanDepth: AIScanDepth = params.scanDepth ?? 'balanced';
 
@@ -445,13 +577,13 @@ export async function estimateRestaurantDishUnified(params: {
   const prompt =
     scanDepth === 'fast'
       ? [
-          `估算香港菜品「${params.dishQuery.trim()}」標準一份 7 項營養（kcal/蛋白/碳水/脂肪/纖維/鈉mg/糖）。取區間偏高約 85 分位，蛋白寫實；若有走汁/少飯/走甜相應下調。`,
+          `估算香港／中式菜品或包裝食品「${params.dishQuery.trim()}」標準一份 7 項營養（kcal/蛋白/碳水/脂肪/纖維/鈉mg/糖）。取區間偏高約 85 分位，蛋白寫實；若有走汁/少飯/走甜相應下調。`,
           COMPACT_JSON_SPEC,
         ].join('\n')
       : [
-          '你是一位熟悉香港本地連鎖餐廳（麥當勞 HK、大快活、大家樂、美心MX、譚仔三哥、譚仔、薩莉亞 HK、吉野家 HK、7-Eleven、OK便利店、茶餐廳）的專業營養師。',
-          `請根據以下菜品名稱，估算一份標準份量的完整「4+3」7 項營養數據：`,
-          `菜品：${params.dishQuery.trim()}`,
+          '你是一位熟悉香港本地連鎖餐廳（麥當勞 HK、大快活、大家樂、美心MX、譚仔三哥、譚仔、薩莉亞 HK、吉野家 HK、7-Eleven、OK便利店、茶餐廳）以及內地常見飲品零食的專業營養師。',
+          `請根據以下用戶輸入的菜品或商品名稱，估算一份標準份量的完整「4+3」7 項營養數據：`,
+          `品項：${params.dishQuery.trim()}`,
           scanDepth === 'deep' ? DEEP_BREAKDOWN_RULE : '',
           CONSERVATIVE_ESTIMATION_RULE,
           '若用戶明確備註「走汁 / 少飯 / 走甜 / 走皮 / 不飲湯」，請在保守基準上按實際減少的醬汁／飯量相應下調數值。',
@@ -460,22 +592,144 @@ export async function estimateRestaurantDishUnified(params: {
           .filter(Boolean)
           .join('\n');
 
-  const raw = await callOpenAICompatible({
+  const outcome = await callOpenAICompatible({
     config,
+    taskType: 'text',
     prompt,
     expectJson: true,
     scanDepth,
+    modelSelection: params.modelSelection,
+    exhaustedModels: params.exhaustedModels,
+    onModelExhausted: params.onModelExhausted,
   });
-  return extractJsonObject(raw);
+  return {
+    ...extractJsonObject(outcome.text),
+    used_model: outcome.usedModel,
+    fallback_from: outcome.fallbackFrom,
+  };
 }
 
-export async function generatePeriodCoachingUnified(params: {
-  profile: UserProfile;
-  targets: DailyNutritionTarget;
-  rangeStats: DateRangeStats;
-  weightTrend: WeightTrendPoint[];
-  language: AppLanguage;
-}): Promise<string> {
+/**
+ * 結果出來後的「幾句話叫 AI 微調重估」（純文字極速請求，不重傳圖片，極省 Token）
+ */
+export async function refineFoodEstimateUnified(
+  params: {
+    profile: UserProfile | null;
+    previousResult: AIFoodEstimateResult;
+    userAdjustment: string;
+  } & AIWaterfallOptions
+): Promise<AIFoodEstimateResult> {
+  const config = resolveAIConfig(params.profile);
+  if (config.provider === 'gemini') {
+    return geminiRefineFoodEstimate({
+      apiKey: config.apiKey,
+      previousResult: params.previousResult,
+      userAdjustment: params.userAdjustment,
+    });
+  }
+
+  const prompt = [
+    '你是熟悉香港飲食的專業營養師。用戶剛完成一次餐點估算，現在補充了實際進食調整，請根據原本的 JSON 與調整說明，重新計算精準的 4+3 營養數據：',
+    `原本估算：${JSON.stringify({
+      name_tc: params.previousResult.name_tc,
+      name_sc: params.previousResult.name_sc,
+      name_en: params.previousResult.name_en,
+      brand_or_chain: params.previousResult.brand_or_chain,
+      serving_label: params.previousResult.serving_label,
+      serving_grams: params.previousResult.serving_grams,
+      calories: params.previousResult.calories,
+      protein: params.previousResult.protein,
+      carbs: params.previousResult.carbs,
+      fat: params.previousResult.fat,
+      fiber: params.previousResult.fiber,
+      sodium: params.previousResult.sodium,
+      sugar: params.previousResult.sugar,
+    })}`,
+    `用戶調整說明：${params.userAdjustment.trim()}`,
+    '請按實際吃下的比例與食材扣減／增加對應的克數與 7 項營養（維持 Atwater 合理性與減脂保守估算），並在 confidence_note 簡短說明本次調整內容。',
+    COMPACT_JSON_SPEC,
+  ].join('\n');
+
+  const outcome = await callOpenAICompatible({
+    config,
+    taskType: 'text',
+    prompt,
+    expectJson: true,
+    scanDepth: 'fast',
+    modelSelection: params.modelSelection,
+    exhaustedModels: params.exhaustedModels,
+    onModelExhausted: params.onModelExhausted,
+  });
+
+  return {
+    ...extractJsonObject(outcome.text),
+    used_model: outcome.usedModel,
+    fallback_from: outcome.fallbackFrom,
+  };
+}
+
+/**
+ * 統計頁輕量 AI 隨身聊天：1–3 句簡短自然口吻 + 滑動上下文視窗（最近 6 輪）
+ */
+export async function chatWithNutritionCoachUnified(
+  params: {
+    profile: UserProfile | null;
+    contextSummary: string;
+    history: SimpleChatMessage[];
+    userMessage: string;
+  } & AIWaterfallOptions
+): Promise<{ reply: string; usedModel: string; fallbackFrom?: string }> {
+  const config = resolveAIConfig(params.profile);
+  if (config.provider === 'gemini') {
+    const reply = await geminiChatWithNutritionCoach({
+      apiKey: config.apiKey,
+      contextSummary: params.contextSummary,
+      history: params.history,
+      userMessage: params.userMessage,
+    });
+    return { reply, usedModel: config.model };
+  }
+
+  const systemPrompt = [
+    '你是 BitePulse 裡的隨身減脂與飲食小助手，語氣像懂營養的朋友一樣自然輕鬆，絕不說教或寫長篇大論。',
+    '硬性規則：每次只用 1 到 3 句簡短繁體中文回答（最多 110 字），禁止使用多層標題或冗長清單，直接給實用答案。',
+    `【用戶目前身體與飲食摘要】\n${params.contextSummary}`,
+  ].join('\n');
+
+  const recentHistory = trimChatHistory(params.history, 6);
+  const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: unknown }> = [
+    { role: 'system', content: systemPrompt },
+    ...recentHistory.map((m) => ({ role: m.role, content: m.content })),
+    { role: 'user', content: params.userMessage.trim() },
+  ];
+
+  const outcome = await callOpenAICompatible({
+    config,
+    taskType: 'text',
+    messages,
+    scanDepth: 'fast',
+    maxTokens: 240,
+    modelSelection: params.modelSelection,
+    exhaustedModels: params.exhaustedModels,
+    onModelExhausted: params.onModelExhausted,
+  });
+
+  return {
+    reply: outcome.text.trim(),
+    usedModel: outcome.usedModel,
+    fallbackFrom: outcome.fallbackFrom,
+  };
+}
+
+export async function generatePeriodCoachingUnified(
+  params: {
+    profile: UserProfile;
+    targets: DailyNutritionTarget;
+    rangeStats: DateRangeStats;
+    weightTrend: WeightTrendPoint[];
+    language: AppLanguage;
+  } & AIWaterfallOptions
+): Promise<string> {
   const config = resolveAIConfig(params.profile);
   if (config.provider === 'gemini') {
     return geminiGeneratePeriodCoaching({
@@ -538,21 +792,27 @@ export async function generatePeriodCoachingUnified(params: {
     '3. 接下來 7 天的 3 條具體落地行動建議（結合香港外食/便利店場景更佳）',
   ].join('\n');
 
-  const raw = await callOpenAICompatible({
+  const outcome = await callOpenAICompatible({
     config,
+    taskType: 'text',
     prompt,
+    modelSelection: params.modelSelection,
+    exhaustedModels: params.exhaustedModels,
+    onModelExhausted: params.onModelExhausted,
   });
-  return raw.trim();
+  return outcome.text.trim();
 }
 
 /**
  * 極低 Token 營養表格截圖提取：強制關閉深度思考（enable_thinking: false）+ 精簡純表格 JSON 提示詞
  */
-export async function extractNutritionTableFromImageUnified(params: {
-  profile: UserProfile | null;
-  base64: string;
-  mimeType?: string;
-}): Promise<ParsedTableFoodItem[]> {
+export async function extractNutritionTableFromImageUnified(
+  params: {
+    profile: UserProfile | null;
+    base64: string;
+    mimeType?: string;
+  } & AIWaterfallOptions
+): Promise<ParsedTableFoodItem[]> {
   const config = resolveAIConfig(params.profile);
   if (config.provider === 'gemini') {
     return geminiExtractNutritionTableFromImage({
@@ -562,15 +822,19 @@ export async function extractNutritionTableFromImageUnified(params: {
     });
   }
 
-  const raw = await callOpenAICompatible({
+  const outcome = await callOpenAICompatible({
     config,
+    taskType: 'ocr',
     prompt: TABLE_SCREENSHOT_EXTRACTION_PROMPT,
     imageBase64: params.base64,
     imageMime: params.mimeType,
     expectJson: true,
     scanDepth: 'fast',
     imageDetailOverride: 'auto',
+    modelSelection: params.modelSelection,
+    exhaustedModels: params.exhaustedModels,
+    onModelExhausted: params.onModelExhausted,
   });
 
-  return parseAiTableJsonText(raw);
+  return parseAiTableJsonText(outcome.text);
 }
