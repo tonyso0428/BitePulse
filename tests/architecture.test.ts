@@ -30,6 +30,7 @@ test('Core 2.0 modular UI and repository files stay strictly under 500 lines', (
     'src/components/AiTableDraftItemCard.tsx',
     'src/components/AiTableImportPanel.tsx',
     'src/components/EnergyBalanceSummaryGrid.tsx',
+    'src/components/StatsAiMiniChat.tsx',
     'src/domain/aiModelCatalog.ts',
     'src/domain/mealInference.ts',
     'src/domain/nutrition.ts',

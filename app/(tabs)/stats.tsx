@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { CalorieBarChart } from '@/src/components/CalorieBarChart';
 import { Card } from '@/src/components/Card';
 import { EnergyBalanceSummaryGrid } from '@/src/components/EnergyBalanceSummaryGrid';
+import { StatsAiMiniChat } from '@/src/components/StatsAiMiniChat';
 import { WeightTrendChart } from '@/src/components/WeightTrendChart';
 import { DailyAggregate, DateRangeStats, getDateRangeStats } from '@/src/db/database';
 import {
@@ -259,12 +260,16 @@ export default function StatsScreen() {
 
     setCoachingLoading(true);
     try {
+      const st = useAppStore.getState();
       const advice = await generatePeriodCoachingUnified({
         profile,
         targets,
         rangeStats,
         weightTrend: trendPoints,
         language: profile.language,
+        modelSelection: st.aiModelSelection,
+        exhaustedModels: st.exhaustedAiModels,
+        onModelExhausted: st.markAiModelExhausted,
       });
       setCoachingText(advice);
     } catch (err) {
@@ -508,6 +513,23 @@ export default function StatsScreen() {
             </View>
           )}
         </Card>
+
+        {profile && targets && rangeStats && periodEnergy && (
+          <StatsAiMiniChat
+            profile={profile}
+            targets={targets}
+            rangeStats={rangeStats}
+            periodEnergy={periodEnergy}
+            weightDeltaText={
+              trendPoints.length >= 2
+                ? `${(
+                    trendPoints[trendPoints.length - 1].moving_avg_7d -
+                    trendPoints[Math.max(0, trendPoints.length - 14)].moving_avg_7d
+                  ).toFixed(2)} kg`
+                : '暫無足夠體重數據'
+            }
+          />
+        )}
 
         {/* 快捷录入今日体重与选填体脂率 */}
         <Card style={styles.sectionCard}>
