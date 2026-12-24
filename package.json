@@ -1,6 +1,6 @@
 {
   "name": "bitepulse",
-  "version": "0.5.1",
+  "version": "1.0.0",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",

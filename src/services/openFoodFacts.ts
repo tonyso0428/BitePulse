@@ -197,7 +197,7 @@ export async function fetchOpenFoodFactsLookup(
 
   const response = await fetch(url, {
     headers: {
-      'User-Agent': 'BitePulse/0.5.1 (https://github.com/tonyso0428/BitePulse)',
+      'User-Agent': 'BitePulse/1.0.0 (https://github.com/tonyso0428/BitePulse)',
       Accept: 'application/json',
     },
   });
