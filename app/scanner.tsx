@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -19,7 +20,11 @@ import { Card } from '@/src/components/Card';
 import { findFoodByBarcode, saveCustomFood } from '@/src/db/database';
 import { resolveMealTypeForFood } from '@/src/domain/mealInference';
 import { getLocalizedFoodName } from '@/src/i18n';
-import { fetchOpenFoodFactsByBarcode } from '@/src/services/openFoodFacts';
+import { estimateRestaurantDishUnified, hasConfiguredAIKey } from '@/src/services/ai';
+import {
+  fetchOpenFoodFactsLookup,
+  isMainlandChinaBarcode,
+} from '@/src/services/openFoodFacts';
 import { scaleNutrition } from '@/src/services/tdee';
 import { useAppStore } from '@/src/stores/useAppStore';
 import { Radius, Spacing, ThemeColors } from '@/src/theme/tokens';
@@ -35,7 +40,8 @@ export default function ScannerScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
-  const lang = useAppStore((s) => s.profile?.language ?? 'zh-HK');
+  const profile = useAppStore((s) => s.profile);
+  const lang = profile?.language ?? 'zh-HK';
   const selectedMealType = useAppStore((s) => s.selectedMealType);
   const logFoodItem = useAppStore((s) => s.logFoodItem);
 
@@ -45,9 +51,12 @@ export default function ScannerScreen() {
   const [torchOn, setTorchOn] = useState(false);
   const [manualCode, setManualCode] = useState('');
   const [loading, setLoading] = useState(false);
+  const [aiEstimating, setAiEstimating] = useState(false);
   const [scannedCode, setScannedCode] = useState<string | null>(null);
   const [foundFood, setFoundFood] = useState<FoodItem | null>(null);
   const [notFoundCode, setNotFoundCode] = useState<string | null>(null);
+  const [partialNotice, setPartialNotice] = useState<string | null>(null);
+  const [aiQuickName, setAiQuickName] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // 按份 / 100g 切换状态（默认优先按「1 份」填入）
@@ -61,6 +70,8 @@ export default function ScannerScreen() {
     setLoading(true);
     setScannedCode(code);
     setNotFoundCode(null);
+    setPartialNotice(null);
+    setAiQuickName('');
     setErrorMsg(null);
     setFoundFood(null);
 
@@ -86,11 +97,11 @@ export default function ScannerScreen() {
         return;
       }
 
-      // 2. 联网查询 Open Food Facts 并自动缓存到本地
-      const offMatch = await fetchOpenFoodFactsByBarcode(code);
-      if (offMatch) {
+      // 2. 联网查询 Open Food Facts（完整營養直接緩存；僅有商品名無營養則保留商品名引導 AI 一鍵補全並綁碼）
+      const lookup = await fetchOpenFoodFactsLookup(code);
+      if (lookup.status === 'complete') {
         const cached = await saveCustomFood({
-          ...offMatch,
+          ...lookup.food,
           custom_group: null,
           is_pinned: 0,
           is_one_off: 0,
@@ -113,12 +124,94 @@ export default function ScannerScreen() {
         return;
       }
 
-      // 3. 未收录，引导手动建档并绑定条码
+      if (lookup.status === 'partial_no_nutrition') {
+        const prefilled = [lookup.brand, lookup.productName, lookup.servingSize]
+          .filter(Boolean)
+          .join(' ');
+        setAiQuickName(prefilled);
+        setPartialNotice(`已查到商品「${prefilled}」，但公開庫缺營養表 — 一鍵 AI 秒估並永久綁定條碼！`);
+        setNotFoundCode(code);
+        return;
+      }
+
+      // 3. 未收录，引导 AI 商品名秒估 / OCR 拍背面标签 / 手动建档并绑定条码
       setNotFoundCode(code);
     } catch {
       setErrorMsg('查詢條碼時網絡異常，請檢查連線或手動輸入條碼重試。');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleAiEstimateAndBind = async () => {
+    if (!notFoundCode || aiEstimating) return;
+    const cleanName = aiQuickName.trim();
+    if (!cleanName) {
+      Alert.alert('請輸入商品名稱與規格', '例如：東方樹葉茉莉花茶 500ml / 山姆每日堅果 25g');
+      return;
+    }
+    if (!hasConfiguredAIKey(profile)) {
+      Alert.alert('尚未設定 AI API Key', '請先前往「設定」頁貼上阿里雲百煉 API Key，或改用下方手動建檔。');
+      return;
+    }
+
+    setAiEstimating(true);
+    try {
+      const st = useAppStore.getState();
+      const est = await estimateRestaurantDishUnified({
+        profile,
+        dishQuery: cleanName,
+        scanDepth: 'balanced',
+        modelSelection: st.aiModelSelection,
+        exhaustedModels: st.exhaustedAiModels,
+        onModelExhausted: st.markAiModelExhausted,
+      });
+
+      const saved = await saveCustomFood({
+        name_tc: est.name_tc,
+        name_sc: est.name_sc,
+        name_en: est.name_en,
+        brand_or_chain: est.brand_or_chain,
+        category: isMainlandChinaBarcode(notFoundCode) ? '內地條碼商品' : '條碼商品',
+        custom_group: null,
+        barcode: notFoundCode,
+        serving_label: est.serving_label,
+        serving_grams: est.serving_grams,
+        calories: est.calories,
+        protein: est.protein,
+        carbs: est.carbs,
+        fat: est.fat,
+        fiber: est.fiber,
+        sodium: est.sodium,
+        sugar: est.sugar,
+        is_pinned: 0,
+        is_one_off: 0,
+        source: 'ai_estimate',
+      });
+
+      setTargetMeal(
+        resolveMealTypeForFood({
+          food: {
+            name: saved.name_tc || saved.name_sc || saved.name_en,
+            category: saved.category,
+            servingLabel: saved.serving_label,
+          },
+          currentMeal: st.selectedMealType,
+          isManualMeal: st.mealTypeManuallyChosen,
+        })
+      );
+      setNotFoundCode(null);
+      setPartialNotice(null);
+      setFoundFood(saved);
+      setUnitMode('serving');
+      setQuantityStr('1');
+    } catch (err) {
+      Alert.alert(
+        'AI 估算失敗',
+        err instanceof Error ? err.message : '請檢查網絡或改拍背面營養標籤 OCR。'
+      );
+    } finally {
+      setAiEstimating(false);
     }
   };
 
@@ -132,6 +225,8 @@ export default function ScannerScreen() {
     setScannedCode(null);
     setFoundFood(null);
     setNotFoundCode(null);
+    setPartialNotice(null);
+    setAiQuickName('');
     setErrorMsg(null);
   };
 
@@ -369,16 +464,51 @@ export default function ScannerScreen() {
           </ScrollView>
         )}
 
-        {/* 条码未收录兜底卡片 */}
+        {/* 条码未收录 / 內地 69 條碼快速建檔綁定卡片 */}
         {notFoundCode && (
-          <View style={styles.notFoundWrap}>
+          <ScrollView contentContainerStyle={styles.resultScroll}>
             <Card style={styles.resultCard}>
-              <Text style={styles.resultTitle}>暫未收錄條碼：{notFoundCode}</Text>
+              <View style={styles.notFoundHeaderRow}>
+                <Text style={styles.resultTitle}>條碼：{notFoundCode}</Text>
+                {isMainlandChinaBarcode(notFoundCode) && (
+                  <View style={styles.cnBadge}>
+                    <Text style={styles.cnBadgeText}>內地 69 條碼</Text>
+                  </View>
+                )}
+              </View>
               <Text style={styles.notFoundDesc}>
-                日本 / 香港進口或小眾商品可能尚未收錄於 Open Food Facts。你可以直接拍包裝背面營養成分表由 AI OCR 自動建檔，或手動輸入並綁定此條碼！
+                {partialNotice
+                  ? partialNotice
+                  : isMainlandChinaBarcode(notFoundCode)
+                  ? '內地商品（69 開頭）常未在公開庫填寫完整營養表。輸入商品名秒估或拍背面營養標籤一次，以後再掃這件商品即可 0 延遲秒出！'
+                  : '日本 / 香港進口或小眾商品可能尚未收錄於 Open Food Facts。你可以輸入商品名 AI 秒估、拍背面營養表 OCR 或手動建檔並永久綁定此條碼！'}
               </Text>
+
+              <View style={styles.aiBindBox}>
+                <Text style={styles.sectionLabel}>方案 1：輸入商品名與規格，AI 秒估並永久綁定</Text>
+                <TextInput
+                  style={styles.qtyInput}
+                  value={aiQuickName}
+                  onChangeText={setAiQuickName}
+                  placeholder="例如：東方樹葉茉莉花茶 500ml / 元氣森林白桃"
+                  placeholderTextColor={colors.textMuted}
+                  editable={!aiEstimating}
+                />
+                <Pressable
+                  style={[styles.confirmBtn, aiEstimating && { opacity: 0.7 }]}
+                  disabled={aiEstimating}
+                  onPress={handleAiEstimateAndBind}
+                >
+                  {aiEstimating ? (
+                    <ActivityIndicator color={colors.textInverse} />
+                  ) : (
+                    <Text style={styles.confirmBtnText}>✨ AI 依商品名秒估並永久綁定條碼</Text>
+                  )}
+                </Pressable>
+              </View>
+
               <Pressable
-                style={styles.confirmBtn}
+                style={styles.ocrBindBtn}
                 onPress={() => {
                   const targetCode = notFoundCode;
                   handleResetScan();
@@ -388,7 +518,7 @@ export default function ScannerScreen() {
                   });
                 }}
               >
-                <Text style={styles.confirmBtnText}>✨ 拍攝營養標籤 OCR 自動建檔並綁定</Text>
+                <Text style={styles.ocrBindBtnText}>📷 拍包裝背面營養表 OCR 精準建檔並綁定</Text>
               </Pressable>
               <Pressable
                 style={styles.secondaryBtn}
@@ -407,7 +537,7 @@ export default function ScannerScreen() {
                 <Text style={styles.secondaryBtnText}>重新掃描其他商品</Text>
               </Pressable>
             </Card>
-          </View>
+          </ScrollView>
         )}
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -733,5 +863,44 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 13,
       color: colors.textSecondary,
       lineHeight: 20,
+    },
+    notFoundHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    cnBadge: {
+      backgroundColor: colors.accentLight,
+      borderWidth: 1,
+      borderColor: colors.accentBorder,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: Radius.full,
+    },
+    cnBadgeText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.accent,
+    },
+    aiBindBox: {
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: Radius.md,
+      padding: 12,
+      gap: 8,
+    },
+    ocrBindBtn: {
+      backgroundColor: colors.primaryLight,
+      borderWidth: 1,
+      borderColor: colors.primary,
+      borderRadius: Radius.md,
+      height: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    ocrBindBtnText: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.primaryDark,
     },
   });

@@ -159,10 +159,25 @@ export default function TodayScreen() {
             }}
           >
             <View style={styles.actionIconCirclePrimary}>
-              <Ionicons name="camera" size={22} color={colors.primaryDark} />
+              <Ionicons name="camera" size={20} color={colors.primaryDark} />
             </View>
             <Text style={styles.actionPrimaryTitle}>拍照識餐</Text>
-            <Text style={styles.actionPrimarySub}>相機・相冊選圖</Text>
+            <Text style={styles.actionPrimarySub}>選圖・模型</Text>
+          </Pressable>
+
+          <Pressable
+            style={({ pressed }) => [styles.actionBtnSecondary, pressed && styles.btnPressed]}
+            onPress={() => {
+              hapticLight();
+              syncMealTypeToCurrentTime(true);
+              router.push('/scanner');
+            }}
+          >
+            <View style={[styles.actionIconCircleSecondary, { backgroundColor: colors.fatBg }]}>
+              <Ionicons name="barcode-outline" size={20} color={colors.fat} />
+            </View>
+            <Text style={styles.actionSecondaryTitle}>掃條碼</Text>
+            <Text style={styles.actionSecondarySub}>港日・69內地</Text>
           </Pressable>
 
           <Pressable
@@ -174,10 +189,10 @@ export default function TodayScreen() {
             }}
           >
             <View style={styles.actionIconCircleSecondary}>
-              <Ionicons name="restaurant" size={20} color={colors.primary} />
+              <Ionicons name="restaurant" size={19} color={colors.primary} />
             </View>
             <Text style={styles.actionSecondaryTitle}>記錄飲食</Text>
-            <Text style={styles.actionSecondarySub}>搜尋・條碼・收藏</Text>
+            <Text style={styles.actionSecondarySub}>搜尋・收藏</Text>
           </Pressable>
 
           <Pressable
@@ -188,10 +203,10 @@ export default function TodayScreen() {
             }}
           >
             <View style={styles.actionIconCircleWorkout}>
-              <Ionicons name="flame" size={20} color={colors.accent} />
+              <Ionicons name="flame" size={19} color={colors.accent} />
             </View>
             <Text style={styles.actionWorkoutTitle}>記錄運動</Text>
-            <Text style={styles.actionWorkoutSub}>MET 熱量回饋</Text>
+            <Text style={styles.actionWorkoutSub}>MET 回饋</Text>
           </Pressable>
         </View>
 
@@ -356,85 +371,16 @@ const createStyles = (colors: ThemeColors) =>
       justifyContent: 'center',
       marginBottom: 2,
     },
-    actionPrimaryTitle: {
-      fontSize: 14,
-      fontWeight: '800',
-      color: colors.textInverse,
-      includeFontPadding: false,
-    },
-    actionPrimarySub: {
-      fontSize: 10,
-      fontWeight: '600',
-      color: colors.textInverse,
-      opacity: 0.85,
-      includeFontPadding: false,
-    },
-    actionBtnSecondary: {
-      flex: 1,
-      backgroundColor: colors.surface,
-      borderRadius: Radius.xl,
-      borderWidth: 1,
-      borderColor: colors.borderSubtle,
-      paddingVertical: 14,
-      paddingHorizontal: 8,
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 4,
-    },
-    actionIconCircleSecondary: {
-      width: 38,
-      height: 38,
-      borderRadius: Radius.full,
-      backgroundColor: colors.primaryLight,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginBottom: 2,
-    },
-    actionSecondaryTitle: {
-      fontSize: 14,
-      fontWeight: '800',
-      color: colors.textPrimary,
-      includeFontPadding: false,
-    },
-    actionSecondarySub: {
-      fontSize: 10,
-      fontWeight: '600',
-      color: colors.textSecondary,
-      includeFontPadding: false,
-    },
-    actionBtnWorkout: {
-      flex: 1,
-      backgroundColor: colors.surface,
-      borderRadius: Radius.xl,
-      borderWidth: 1,
-      borderColor: colors.borderSubtle,
-      paddingVertical: 14,
-      paddingHorizontal: 8,
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 4,
-    },
-    actionIconCircleWorkout: {
-      width: 38,
-      height: 38,
-      borderRadius: Radius.full,
-      backgroundColor: colors.accentLight,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginBottom: 2,
-    },
-    actionWorkoutTitle: {
-      fontSize: 14,
-      fontWeight: '800',
-      color: colors.textPrimary,
-      includeFontPadding: false,
-    },
-    actionWorkoutSub: {
-      fontSize: 10,
-      fontWeight: '600',
-      color: colors.textSecondary,
-      includeFontPadding: false,
-    },
+    actionPrimaryTitle: { fontSize: 12.5, fontWeight: '800', color: colors.textInverse, includeFontPadding: false },
+    actionPrimarySub: { fontSize: 9.5, fontWeight: '600', color: colors.textInverse, opacity: 0.85, includeFontPadding: false },
+    actionBtnSecondary: { flex: 1, backgroundColor: colors.surface, borderRadius: Radius.xl, borderWidth: 1, borderColor: colors.borderSubtle, paddingVertical: 13, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', gap: 4 },
+    actionIconCircleSecondary: { width: 36, height: 36, borderRadius: Radius.full, backgroundColor: colors.primaryLight, alignItems: 'center', justifyContent: 'center', marginBottom: 2 },
+    actionSecondaryTitle: { fontSize: 12.5, fontWeight: '800', color: colors.textPrimary, includeFontPadding: false },
+    actionSecondarySub: { fontSize: 9.5, fontWeight: '600', color: colors.textSecondary, includeFontPadding: false },
+    actionBtnWorkout: { flex: 1, backgroundColor: colors.surface, borderRadius: Radius.xl, borderWidth: 1, borderColor: colors.borderSubtle, paddingVertical: 13, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', gap: 4 },
+    actionIconCircleWorkout: { width: 36, height: 36, borderRadius: Radius.full, backgroundColor: colors.accentLight, alignItems: 'center', justifyContent: 'center', marginBottom: 2 },
+    actionWorkoutTitle: { fontSize: 12.5, fontWeight: '800', color: colors.textPrimary, includeFontPadding: false },
+    actionWorkoutSub: { fontSize: 9.5, fontWeight: '600', color: colors.textSecondary, includeFontPadding: false },
     recommendBanner: {
       flexDirection: 'row',
       alignItems: 'center',

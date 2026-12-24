@@ -23,11 +23,53 @@ export interface ParsedBarcodeFood {
 export interface OffProductPayload {
   product_name?: string;
   product_name_zh?: string;
+  product_name_zh_hans?: string;
+  product_name_zh_hant?: string;
   product_name_en?: string;
   brands?: string;
   serving_size?: string;
   serving_quantity?: number | string;
   nutriments?: Record<string, number | string | undefined>;
+}
+
+export type BarcodeLookupOutcome =
+  | { status: 'complete'; food: ParsedBarcodeFood }
+  | {
+      status: 'partial_no_nutrition';
+      barcode: string;
+      productName: string;
+      brand: string | null;
+      servingSize: string | null;
+    }
+  | { status: 'not_found'; barcode: string };
+
+const NUTRITION_PRESENCE_KEYS = [
+  'energy-kcal_100g',
+  'energy-kj_100g',
+  'energy-kcal_serving',
+  'energy-kj_serving',
+  'proteins_100g',
+  'carbohydrates_100g',
+  'fat_100g',
+  'proteins_serving',
+  'carbohydrates_serving',
+  'fat_serving',
+] as const;
+
+/**
+ * 判斷是否為中國內地商品條碼（GS1 China EAN-13：690–699 開頭，共 13 位數字）
+ */
+export function isMainlandChinaBarcode(barcode: string): boolean {
+  return /^69\d{11}$/.test(barcode.trim());
+}
+
+/**
+ * 檢查 Open Food Facts 返回的商品是否包含有效營養數據（明確 0 值如無糖茶亦算有效，全空則屬缺營養）
+ */
+export function hasAnyNutritionValues(p: OffProductPayload): boolean {
+  const n = p.nutriments;
+  if (!n || typeof n !== 'object') return false;
+  return NUTRITION_PRESENCE_KEYS.some((key) => hasNumericField(n, key));
 }
 
 interface OffProductResponse {
@@ -57,7 +99,9 @@ export function parseOffProductToFood(
   const n = p.nutriments ?? {};
 
   const displayName =
+    p.product_name_zh_hant?.trim() ||
     p.product_name_zh?.trim() ||
+    p.product_name_zh_hans?.trim() ||
     p.product_name?.trim() ||
     p.product_name_en?.trim() ||
     `Barcode ${cleanCode}`;
@@ -140,31 +184,60 @@ export function parseOffProductToFood(
   };
 }
 
-export async function fetchOpenFoodFactsByBarcode(
+export async function fetchOpenFoodFactsLookup(
   barcode: string
-): Promise<ParsedBarcodeFood | null> {
+): Promise<BarcodeLookupOutcome> {
   const cleanCode = barcode.trim();
-  if (!cleanCode) return null;
+  if (!cleanCode) return { status: 'not_found', barcode: '' };
 
   const url = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(
     cleanCode
-  )}.json?fields=product_name,product_name_zh,product_name_en,brands,serving_size,serving_quantity,nutriments`;
+  )}.json?fields=product_name,product_name_zh,product_name_zh_hans,product_name_zh_hant,product_name_en,brands,serving_size,serving_quantity,nutriments`;
 
   const response = await fetch(url, {
     headers: {
-      'User-Agent': 'BitePulse/0.3.1 (https://github.com/tonyso0428/BitePulse)',
+      'User-Agent': 'BitePulse/0.5.1 (https://github.com/tonyso0428/BitePulse)',
       Accept: 'application/json',
     },
   });
 
   if (!response.ok) {
-    return null;
+    return { status: 'not_found', barcode: cleanCode };
   }
 
   const data = (await response.json()) as OffProductResponse;
   if (data.status !== 1 || !data.product) {
-    return null;
+    return { status: 'not_found', barcode: cleanCode };
   }
 
-  return parseOffProductToFood(cleanCode, data.product);
+  if (hasAnyNutritionValues(data.product)) {
+    return { status: 'complete', food: parseOffProductToFood(cleanCode, data.product) };
+  }
+
+  const name =
+    data.product.product_name_zh_hant?.trim() ||
+    data.product.product_name_zh?.trim() ||
+    data.product.product_name_zh_hans?.trim() ||
+    data.product.product_name?.trim() ||
+    data.product.product_name_en?.trim() ||
+    '';
+
+  if (name) {
+    return {
+      status: 'partial_no_nutrition',
+      barcode: cleanCode,
+      productName: name,
+      brand: data.product.brands?.split(',')[0]?.trim() || null,
+      servingSize: data.product.serving_size?.trim() || null,
+    };
+  }
+
+  return { status: 'not_found', barcode: cleanCode };
+}
+
+export async function fetchOpenFoodFactsByBarcode(
+  barcode: string
+): Promise<ParsedBarcodeFood | null> {
+  const outcome = await fetchOpenFoodFactsLookup(barcode);
+  return outcome.status === 'complete' ? outcome.food : null;
 }
