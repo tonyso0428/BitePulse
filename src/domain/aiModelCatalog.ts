@@ -187,13 +187,15 @@ export function buildModelWaterfall(params: {
   const orderedBase = getSelectableModelsForTask(taskType).map((m) => m.id);
   const fullChain: string[] = [];
 
-  const pushUnique = (id: string | null | undefined) => {
+  const pushUnique = (id: string | null | undefined, isFallback = false) => {
     const clean = (id ?? '').trim();
     if (!clean || clean === 'auto') return;
     const cap = MODEL_MAP.get(clean);
     if (cap) {
       if ((taskType === 'vision' || taskType === 'ocr') && !cap.supportsVision) return;
-      if (taskType === 'text' && cap.isOcrSpecialist) return;
+      if (taskType !== 'ocr' && cap.isOcrSpecialist) return;
+    } else if (isFallback && (taskType === 'vision' || taskType === 'ocr') && orderedBase.length > 0) {
+      return;
     }
     if (!fullChain.includes(clean)) {
       fullChain.push(clean);
@@ -206,7 +208,7 @@ export function buildModelWaterfall(params: {
   for (const id of orderedBase) {
     pushUnique(id);
   }
-  pushUnique(fallbackModel);
+  pushUnique(fallbackModel, true);
 
   const available = fullChain.filter((id) => !exhaustedSet.has(id));
   // 若全部都被標記耗盡，仍回傳完整清單作為最後嘗試，避免完全鎖死
@@ -240,7 +242,17 @@ export function classifyDashScopeError(
     return { shouldFallback: false, markExhausted: false };
   }
 
-  // 百煉「用完即停」/ 免費額度耗盡 / 欠費 / 模型未開通
+  // 暫時限流（HTTP 429 / Throttling / RateLimit）：只順延下一個模型，絕不永久標記額度耗盡
+  if (
+    status === 429 ||
+    code.includes('throttl') ||
+    code.includes('ratelimit') ||
+    msg.includes('rate limit')
+  ) {
+    return { shouldFallback: true, markExhausted: false };
+  }
+
+  // 百煉「用完即停」/ 免費額度耗盡 / 欠費（非 429 限流）
   if (
     code.includes('freetieronly') ||
     code.includes('allocationquota') ||
@@ -254,15 +266,12 @@ export function classifyDashScopeError(
     return { shouldFallback: true, markExhausted: true };
   }
 
-  // 模型不存在、無權限、暫時限流或服務端異常 -> 順延下一個模型
+  // 模型不存在、無權限或服務端異常 -> 順延下一個模型
   if (
     status === 402 ||
     status === 403 ||
     status === 404 ||
-    status === 429 ||
     status >= 500 ||
-    code.includes('throttl') ||
-    code.includes('ratelimit') ||
     code.includes('modelnotfound') ||
     code.includes('accessdenied') ||
     msg.includes('does not exist') ||

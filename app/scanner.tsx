@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -58,6 +58,7 @@ export default function ScannerScreen() {
   const [partialNotice, setPartialNotice] = useState<string | null>(null);
   const [aiQuickName, setAiQuickName] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const scanSessionRef = useRef(0);
 
   // 按份 / 100g 切换状态（默认优先按「1 份」填入）
   const [unitMode, setUnitMode] = useState<UnitMode>('serving');
@@ -125,7 +126,14 @@ export default function ScannerScreen() {
       }
 
       if (lookup.status === 'partial_no_nutrition') {
-        const prefilled = [lookup.brand, lookup.productName, lookup.servingSize]
+        const needsBrand =
+          lookup.brand &&
+          !lookup.productName.toLowerCase().includes(lookup.brand.toLowerCase());
+        const prefilled = [
+          needsBrand ? lookup.brand : null,
+          lookup.productName,
+          lookup.servingSize,
+        ]
           .filter(Boolean)
           .join(' ');
         setAiQuickName(prefilled);
@@ -145,6 +153,7 @@ export default function ScannerScreen() {
 
   const handleAiEstimateAndBind = async () => {
     if (!notFoundCode || aiEstimating) return;
+    const targetCode = notFoundCode;
     const cleanName = aiQuickName.trim();
     if (!cleanName) {
       Alert.alert('請輸入商品名稱與規格', '例如：東方樹葉茉莉花茶 500ml / 山姆每日堅果 25g');
@@ -155,6 +164,7 @@ export default function ScannerScreen() {
       return;
     }
 
+    const sessionId = scanSessionRef.current;
     setAiEstimating(true);
     try {
       const st = useAppStore.getState();
@@ -167,14 +177,18 @@ export default function ScannerScreen() {
         onModelExhausted: st.markAiModelExhausted,
       });
 
+      if (sessionId !== scanSessionRef.current) return;
+
+      const existing = await findFoodByBarcode(targetCode);
       const saved = await saveCustomFood({
+        id: existing?.id,
         name_tc: est.name_tc,
         name_sc: est.name_sc,
         name_en: est.name_en,
         brand_or_chain: est.brand_or_chain,
-        category: isMainlandChinaBarcode(notFoundCode) ? '內地條碼商品' : '條碼商品',
+        category: isMainlandChinaBarcode(targetCode) ? '內地條碼商品' : '條碼商品',
         custom_group: null,
-        barcode: notFoundCode,
+        barcode: targetCode,
         serving_label: est.serving_label,
         serving_grams: est.serving_grams,
         calories: est.calories,
@@ -184,10 +198,12 @@ export default function ScannerScreen() {
         fiber: est.fiber,
         sodium: est.sodium,
         sugar: est.sugar,
-        is_pinned: 0,
+        is_pinned: existing?.is_pinned ?? 0,
         is_one_off: 0,
         source: 'ai_estimate',
       });
+
+      if (sessionId !== scanSessionRef.current) return;
 
       setTargetMeal(
         resolveMealTypeForFood({
@@ -206,12 +222,15 @@ export default function ScannerScreen() {
       setUnitMode('serving');
       setQuantityStr('1');
     } catch (err) {
+      if (sessionId !== scanSessionRef.current) return;
       Alert.alert(
         'AI 估算失敗',
         err instanceof Error ? err.message : '請檢查網絡或改拍背面營養標籤 OCR。'
       );
     } finally {
-      setAiEstimating(false);
+      if (sessionId === scanSessionRef.current) {
+        setAiEstimating(false);
+      }
     }
   };
 
@@ -222,6 +241,8 @@ export default function ScannerScreen() {
   };
 
   const handleResetScan = () => {
+    scanSessionRef.current += 1;
+    setAiEstimating(false);
     setScannedCode(null);
     setFoundFood(null);
     setNotFoundCode(null);
@@ -508,7 +529,8 @@ export default function ScannerScreen() {
               </View>
 
               <Pressable
-                style={styles.ocrBindBtn}
+                style={[styles.ocrBindBtn, aiEstimating && { opacity: 0.45 }]}
+                disabled={aiEstimating}
                 onPress={() => {
                   const targetCode = notFoundCode;
                   handleResetScan();
@@ -521,7 +543,8 @@ export default function ScannerScreen() {
                 <Text style={styles.ocrBindBtnText}>📷 拍包裝背面營養表 OCR 精準建檔並綁定</Text>
               </Pressable>
               <Pressable
-                style={styles.secondaryBtn}
+                style={[styles.secondaryBtn, aiEstimating && { opacity: 0.45 }]}
+                disabled={aiEstimating}
                 onPress={() => {
                   const targetCode = notFoundCode;
                   handleResetScan();
@@ -533,7 +556,11 @@ export default function ScannerScreen() {
               >
                 <Text style={styles.secondaryBtnText}>手動建檔並綁定此條碼</Text>
               </Pressable>
-              <Pressable style={styles.secondaryBtn} onPress={handleResetScan}>
+              <Pressable
+                style={[styles.secondaryBtn, aiEstimating && { opacity: 0.45 }]}
+                disabled={aiEstimating}
+                onPress={handleResetScan}
+              >
                 <Text style={styles.secondaryBtnText}>重新掃描其他商品</Text>
               </Pressable>
             </Card>

@@ -435,14 +435,22 @@ export async function chatWithNutritionCoach(params: {
   contextSummary: string;
   history: SimpleChatMessage[];
   userMessage: string;
+  language?: AppLanguage;
 }): Promise<string> {
   const client = createClient(params.apiKey);
   const recent = trimChatHistory(params.history, 6)
     .map((m) => `${m.role === 'user' ? '用戶' : '教練'}：${m.content}`)
     .join('\n');
 
+  const langHint =
+    params.language === 'zh-CN'
+      ? '请用亲切自然的日常聊天口吻（简体中文），每次只回答 1 到 3 句简短精准的话（不超过 110 字），绝不写长篇大论或条列清单。'
+      : params.language === 'en'
+      ? 'Reply in 1 to 3 short, friendly English sentences (under 65 words). No headers or bullet walls.'
+      : '請用親切自然的日常聊天口吻（繁體中文），每次只回答 1 到 3 句簡短精準的話（不超過 110 字），絕不寫長篇大論或條列清單。';
+
   const prompt = [
-    '你是 BitePulse 的隨身營養小助手。請用親切自然的日常聊天口吻（繁體中文），每次只回答 1 到 3 句簡短精準的話（不超過 110 字），絕不寫長篇大論或條列清單。',
+    `你是 BitePulse 的隨身營養小助手。${langHint}`,
     `【用戶近期數據摘要】\n${params.contextSummary}`,
     recent ? `【近期對話】\n${recent}` : '',
     `用戶：${params.userMessage.trim()}`,

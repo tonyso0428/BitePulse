@@ -88,6 +88,7 @@ function hasNumericField(
 ): boolean {
   const raw = nutriments[key];
   if (raw === undefined || raw === null || raw === '') return false;
+  if (typeof raw === 'string' && raw.trim() === '') return false;
   const n = Number(raw);
   return Number.isFinite(n) && n >= 0;
 }

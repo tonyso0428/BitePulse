@@ -23,7 +23,7 @@ const QUICK_REFINEMENTS = [
 interface AiEstimateRefinerBoxProps {
   loading: boolean;
   canUndo: boolean;
-  onRefine: (adjustmentText: string) => Promise<void>;
+  onRefine: (adjustmentText: string) => Promise<boolean>;
   onUndo: () => void;
 }
 
@@ -50,8 +50,10 @@ export function AiEstimateRefinerBox({
   const handleSubmit = async () => {
     const clean = text.trim();
     if (!clean || loading) return;
-    await onRefine(clean);
-    setText('');
+    const ok = await onRefine(clean);
+    if (ok) {
+      setText('');
+    }
   };
 
   return (
@@ -63,7 +65,10 @@ export function AiEstimateRefinerBox({
         </View>
         {canUndo && (
           <Pressable
+            disabled={loading}
+            style={loading ? { opacity: 0.45 } : undefined}
             onPress={() => {
+              if (loading) return;
               hapticSelection();
               onUndo();
             }}

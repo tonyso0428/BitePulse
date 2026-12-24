@@ -309,7 +309,7 @@ async function callOpenAICompatible(params: {
   for (let i = 0; i < candidateModels.length; i++) {
     const modelId = candidateModels[i];
     const cap = getModelCapability(modelId);
-    const modelSupportsThinking = useWaterfall && (cap ? cap.supportsThinking : true);
+    const modelSupportsThinking = useWaterfall && Boolean(cap?.supportsThinking);
     const shouldThink = modelSupportsThinking && depthCfg.enableThinking;
 
     const requestBody: Record<string, unknown> = {
@@ -333,14 +333,31 @@ async function callOpenAICompatible(params: {
       }
     }
 
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.apiKey}`,
-      },
-      body: JSON.stringify(requestBody),
-    });
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 45000) : null;
+    let response: Response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${config.apiKey}`,
+        },
+        body: JSON.stringify(requestBody),
+        signal: controller?.signal,
+      });
+    } catch (fetchErr) {
+      if (timeoutId) clearTimeout(timeoutId);
+      const errDetail = fetchErr instanceof Error ? fetchErr.message : '網絡逾時';
+      lastErrorMsg = `${modelId} 連線失敗：${errDetail}`;
+      if (useWaterfall && i < candidateModels.length - 1) {
+        if (!firstFailedModel) firstFailedModel = modelId;
+        continue;
+      }
+      throw new Error(`AI 請求失敗：${errDetail}`);
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+    }
 
     if (!response.ok) {
       let errCode = '';
@@ -365,10 +382,27 @@ async function callOpenAICompatible(params: {
       throw new Error(`AI 請求失敗：${errMessage}`);
     }
 
+    const extractFromJsonPayload = (payload: OpenAIChatResponse): string => {
+      const rawContent = payload.choices?.[0]?.message?.content;
+      if (typeof rawContent === 'string') return rawContent.trim();
+      if (Array.isArray(rawContent)) {
+        return rawContent.map((part) => part.text ?? '').join('\n').trim();
+      }
+      return '';
+    };
+
     const contentType = (response.headers.get('content-type') || '').toLowerCase();
     if (requestBody.stream === true || contentType.includes('text/event-stream')) {
       const sseText = await response.text();
-      const parsedText = parseDashScopeSseText(sseText).trim();
+      let parsedText = parseDashScopeSseText(sseText).trim();
+      // 若中轉代理忽略 stream=true 而回傳標準 JSON 物件，自動降級解析 JSON
+      if (!parsedText && sseText.trimStart().startsWith('{')) {
+        try {
+          parsedText = extractFromJsonPayload(JSON.parse(sseText) as OpenAIChatResponse);
+        } catch {
+          // 交由下方空回應降級處理
+        }
+      }
       if (parsedText) {
         return {
           text: parsedText,
@@ -384,16 +418,14 @@ async function callOpenAICompatible(params: {
       throw new Error('AI 未返回有效內容，請重試。');
     }
 
-    const data = (await response.json()) as OpenAIChatResponse;
-    const rawContent = data.choices?.[0]?.message?.content;
-    if (typeof rawContent === 'string' && rawContent.trim()) {
-      return { text: rawContent, usedModel: modelId, fallbackFrom: firstFailedModel };
-    }
-    if (Array.isArray(rawContent)) {
-      const joined = rawContent.map((part) => part.text ?? '').join('\n').trim();
-      if (joined) {
-        return { text: joined, usedModel: modelId, fallbackFrom: firstFailedModel };
+    try {
+      const data = (await response.json()) as OpenAIChatResponse;
+      const extracted = extractFromJsonPayload(data);
+      if (extracted) {
+        return { text: extracted, usedModel: modelId, fallbackFrom: firstFailedModel };
       }
+    } catch {
+      lastErrorMsg = `${modelId} 回應格式異常`;
     }
 
     if (useWaterfall && i < candidateModels.length - 1) {
@@ -686,13 +718,21 @@ export async function chatWithNutritionCoachUnified(
       contextSummary: params.contextSummary,
       history: params.history,
       userMessage: params.userMessage,
+      language: params.profile?.language,
     });
     return { reply, usedModel: config.model };
   }
 
+  const langRule =
+    params.profile?.language === 'zh-CN'
+      ? '硬性规则：每次只用 1 到 3 句简短简体中文回答（最多 110 字），禁止使用多层标题或冗长清单，直接给实用答案。'
+      : params.profile?.language === 'en'
+      ? 'Rule: Reply in 1 to 3 short, friendly English sentences (under 65 words). No headers or bullet walls.'
+      : '硬性規則：每次只用 1 到 3 句簡短繁體中文回答（最多 110 字），禁止使用多層標題或冗長清單，直接給實用答案。';
+
   const systemPrompt = [
     '你是 BitePulse 裡的隨身減脂與飲食小助手，語氣像懂營養的朋友一樣自然輕鬆，絕不說教或寫長篇大論。',
-    '硬性規則：每次只用 1 到 3 句簡短繁體中文回答（最多 110 字），禁止使用多層標題或冗長清單，直接給實用答案。',
+    langRule,
     `【用戶目前身體與飲食摘要】\n${params.contextSummary}`,
   ].join('\n');
 

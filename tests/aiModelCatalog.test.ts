@@ -56,6 +56,16 @@ test('buildModelWaterfall skips exhausted models and respects manual preferred m
   });
   assert.equal(manualTextOnVision[0], 'qwen4-max');
   assert.equal(manualTextOnVision.includes('deepseek-v4-pro-0813'), false);
+
+  // If user manually picked qwen-vl-ocr in OCR mode and switched to Photo (vision), exclude it
+  const ocrOnVision = buildModelWaterfall({
+    taskType: 'vision',
+    preferredModel: 'qwen-vl-ocr',
+    fallbackModel: 'unknown-text-model',
+  });
+  assert.equal(ocrOnVision[0], 'qwen4-max');
+  assert.equal(ocrOnVision.includes('qwen-vl-ocr'), false);
+  assert.equal(ocrOnVision.includes('unknown-text-model'), false);
 });
 
 test('classifyDashScopeError distinguishes permanent FreeTierOnly quota exhaustion from temporary throttling and bad auth', () => {
@@ -70,6 +80,14 @@ test('classifyDashScopeError distinguishes permanent FreeTierOnly quota exhausti
   const throttle = classifyDashScopeError(429, 'Throttling.RateQuota', 'Requests rate limit exceeded');
   assert.equal(throttle.shouldFallback, true);
   assert.equal(throttle.markExhausted, false);
+
+  const throttleAlloc = classifyDashScopeError(
+    429,
+    'Throttling.AllocationQuota',
+    'Rate quota exceeded, please retry later'
+  );
+  assert.equal(throttleAlloc.shouldFallback, true);
+  assert.equal(throttleAlloc.markExhausted, false);
 
   const badAuth = classifyDashScopeError(401, 'InvalidApiKey', 'Incorrect API key provided');
   assert.equal(badAuth.shouldFallback, false);

@@ -520,14 +520,15 @@ export default function StatsScreen() {
             targets={targets}
             rangeStats={rangeStats}
             periodEnergy={periodEnergy}
-            weightDeltaText={
-              trendPoints.length >= 2
-                ? `${(
-                    trendPoints[trendPoints.length - 1].moving_avg_7d -
-                    trendPoints[Math.max(0, trendPoints.length - 14)].moving_avg_7d
-                  ).toFixed(2)} kg`
-                : '暫無足夠體重數據'
-            }
+            weightDeltaText={(() => {
+              const rangeTrend = trendPoints.filter(
+                (pt) => pt.log_date >= startDate && pt.log_date <= endDate
+              );
+              if (rangeTrend.length < 2) return '所選區間暫無足夠體重數據';
+              const delta =
+                rangeTrend[rangeTrend.length - 1].moving_avg_7d - rangeTrend[0].moving_avg_7d;
+              return `${delta >= 0 ? '+' : ''}${delta.toFixed(2)} kg`;
+            })()}
           />
         )}
 

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -53,6 +53,7 @@ export function StatsAiMiniChat({
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [lastModel, setLastModel] = useState<string | null>(null);
+  const chatEpochRef = useRef(0);
 
   const contextSummary = useMemo(() => {
     return [
@@ -73,6 +74,7 @@ export function StatsAiMiniChat({
       return;
     }
 
+    const epoch = chatEpochRef.current;
     const nextUserMsg: SimpleChatMessage = { role: 'user', content: clean };
     const historySnapshot = messages;
     setMessages((prev) => [...prev, nextUserMsg]);
@@ -89,9 +91,11 @@ export function StatsAiMiniChat({
         exhaustedModels: exhaustedAiModels,
         onModelExhausted: markAiModelExhausted,
       });
+      if (epoch !== chatEpochRef.current) return;
       setLastModel(res.usedModel);
       setMessages((prev) => [...prev, { role: 'assistant', content: res.reply }]);
     } catch (err) {
+      if (epoch !== chatEpochRef.current) return;
       setMessages((prev) => prev.slice(0, -1));
       setInput(clean);
       Alert.alert(
@@ -99,7 +103,9 @@ export function StatsAiMiniChat({
         err instanceof Error ? err.message : '請檢查網絡或稍後重試。'
       );
     } finally {
-      setLoading(false);
+      if (epoch === chatEpochRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -117,8 +123,12 @@ export function StatsAiMiniChat({
         </View>
         {messages.length > 0 && (
           <Pressable
+            disabled={loading}
+            style={loading ? { opacity: 0.45 } : undefined}
             onPress={() => {
+              if (loading) return;
               hapticSelection();
+              chatEpochRef.current += 1;
               setMessages([]);
             }}
             hitSlop={8}

@@ -156,21 +156,28 @@ export default function AIAssistantScreen() {
     };
   }, [result, adjustedGrams, isLiquidUnit]);
 
-  const applyNewResult = (res: AIFoodEstimateResult, usedDepth: AIScanDepth, t0: number) => {
+  const applyNewResult = (
+    res: AIFoodEstimateResult,
+    usedDepth: AIScanDepth,
+    t0: number,
+    options?: { isRefinement?: boolean }
+  ) => {
     setLastElapsedSec(Math.round((Date.now() - t0) / 100) / 10);
     setLastUsedDepth(usedDepth);
     setResult(res);
-    const st = useAppStore.getState();
-    setTargetMeal(
-      resolveMealTypeForFood({
-        food: { name: res.name_tc || res.name_sc || res.name_en, servingLabel: res.serving_label },
-        currentMeal: st.selectedMealType,
-        isManualMeal: st.mealTypeManuallyChosen,
-      })
-    );
-    // 若用戶在掃描前已填入淨重，優先帶入；否則帶入 AI 偵測到的重量（未掃到則為 100）
+    if (!options?.isRefinement) {
+      const st = useAppStore.getState();
+      setTargetMeal(
+        resolveMealTypeForFood({
+          food: { name: res.name_tc || res.name_sc || res.name_en, servingLabel: res.serving_label },
+          currentMeal: st.selectedMealType,
+          isManualMeal: st.mealTypeManuallyChosen,
+        })
+      );
+    }
+    // 微調結果直接採用 AI 重新計算的實際份量克數，避免被掃描前的 ocrNetWeight 強制倍增
     const preWeight = parseFloat(ocrNetWeight.trim());
-    if (mode === 'ocr' && Number.isFinite(preWeight) && preWeight > 0) {
+    if (!options?.isRefinement && mode === 'ocr' && Number.isFinite(preWeight) && preWeight > 0) {
       setAdjustedGrams(String(preWeight));
     } else {
       setAdjustedGrams(String(res.serving_grams));
@@ -322,8 +329,8 @@ export default function AIAssistantScreen() {
     }
   };
 
-  const handleRefineEstimate = async (adjustmentText: string) => {
-    if (!displayResult) return;
+  const handleRefineEstimate = async (adjustmentText: string): Promise<boolean> => {
+    if (!displayResult || refining) return false;
     const t0 = Date.now();
     setRefining(true);
     try {
@@ -336,12 +343,14 @@ export default function AIAssistantScreen() {
         onModelExhausted: markAiModelExhausted,
       });
       setPreviousResult(displayResult);
-      applyNewResult(refined, 'fast', t0);
+      applyNewResult(refined, 'fast', t0, { isRefinement: true });
+      return true;
     } catch (err) {
       Alert.alert(
         '微調估算失敗',
         err instanceof Error ? err.message : '請檢查網絡連線或稍後重試。'
       );
+      return false;
     } finally {
       setRefining(false);
     }
@@ -409,7 +418,12 @@ export default function AIAssistantScreen() {
           </Card>
         ) : aiReady ? (
           <Text style={[styles.noteText, { marginBottom: Spacing.sm }]}>
-            當前引擎：{providerLabel} · {activeConfig.model}
+            當前引擎：{providerLabel} ·{' '}
+            {activeConfig.provider !== 'gemini' && activeConfig.provider !== 'custom_openai'
+              ? aiModelSelection === 'auto'
+                ? '自動最強瀑布流'
+                : aiModelSelection
+              : activeConfig.model}
           </Text>
         ) : null}
 
@@ -583,9 +597,9 @@ export default function AIAssistantScreen() {
           </View>
 
           <Pressable
-            style={[styles.analyzeBtn, loading && { opacity: 0.7 }]}
+            style={[styles.analyzeBtn, (loading || refining) && { opacity: 0.7 }]}
             onPress={handleRunAI}
-            disabled={loading}
+            disabled={loading || refining}
           >
             {loading ? (
               <ActivityIndicator color={colors.textInverse} />
@@ -749,7 +763,11 @@ export default function AIAssistantScreen() {
               <Text style={styles.toggleLabel}>同時存入我的個人食物庫（下次直接搜尋）</Text>
             </Pressable>
 
-            <Pressable style={styles.confirmBtn} onPress={handleConfirmSaveAndLog}>
+            <Pressable
+              style={[styles.confirmBtn, refining && { opacity: 0.55 }]}
+              disabled={refining}
+              onPress={handleConfirmSaveAndLog}
+            >
               <Text style={styles.confirmBtnText}>確認記錄到 {t(`meals.${targetMeal}`)}</Text>
             </Pressable>
           </Card>

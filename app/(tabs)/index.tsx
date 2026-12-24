@@ -149,7 +149,7 @@ export default function TodayScreen() {
 
         <HeroNutritionCard consumed={consumed} targets={targets} workoutBurned={workoutBurned} />
 
-        <View style={styles.threeActionRow}>
+        <View style={styles.fourActionRow}>
           <Pressable
             style={({ pressed }) => [styles.actionBtnPrimary, pressed && styles.btnPressed]}
             onPress={() => {
@@ -159,10 +159,10 @@ export default function TodayScreen() {
             }}
           >
             <View style={styles.actionIconCirclePrimary}>
-              <Ionicons name="camera" size={20} color={colors.primaryDark} />
+              <Ionicons name="camera" size={19} color={colors.primaryDark} />
             </View>
-            <Text style={styles.actionPrimaryTitle}>拍照識餐</Text>
-            <Text style={styles.actionPrimarySub}>選圖・模型</Text>
+            <Text style={styles.actionPrimaryTitle} numberOfLines={1}>拍照識餐</Text>
+            <Text style={styles.actionPrimarySub} numberOfLines={1}>選圖・模型</Text>
           </Pressable>
 
           <Pressable
@@ -174,10 +174,10 @@ export default function TodayScreen() {
             }}
           >
             <View style={[styles.actionIconCircleSecondary, { backgroundColor: colors.fatBg }]}>
-              <Ionicons name="barcode-outline" size={20} color={colors.fat} />
+              <Ionicons name="barcode-outline" size={19} color={colors.fat} />
             </View>
-            <Text style={styles.actionSecondaryTitle}>掃條碼</Text>
-            <Text style={styles.actionSecondarySub}>港日・69內地</Text>
+            <Text style={styles.actionSecondaryTitle} numberOfLines={1}>掃條碼</Text>
+            <Text style={styles.actionSecondarySub} numberOfLines={1}>港日・69碼</Text>
           </Pressable>
 
           <Pressable
@@ -191,8 +191,8 @@ export default function TodayScreen() {
             <View style={styles.actionIconCircleSecondary}>
               <Ionicons name="restaurant" size={19} color={colors.primary} />
             </View>
-            <Text style={styles.actionSecondaryTitle}>記錄飲食</Text>
-            <Text style={styles.actionSecondarySub}>搜尋・收藏</Text>
+            <Text style={styles.actionSecondaryTitle} numberOfLines={1}>記錄飲食</Text>
+            <Text style={styles.actionSecondarySub} numberOfLines={1}>搜尋・收藏</Text>
           </Pressable>
 
           <Pressable
@@ -205,8 +205,8 @@ export default function TodayScreen() {
             <View style={styles.actionIconCircleWorkout}>
               <Ionicons name="flame" size={19} color={colors.accent} />
             </View>
-            <Text style={styles.actionWorkoutTitle}>記錄運動</Text>
-            <Text style={styles.actionWorkoutSub}>MET 回饋</Text>
+            <Text style={styles.actionWorkoutTitle} numberOfLines={1}>記錄運動</Text>
+            <Text style={styles.actionWorkoutSub} numberOfLines={1}>MET 回饋</Text>
           </Pressable>
         </View>
 
@@ -350,27 +350,10 @@ const createStyles = (colors: ThemeColors) =>
       fontVariant: ['tabular-nums'],
       includeFontPadding: false,
     },
-    threeActionRow: { flexDirection: 'row', gap: 10, marginBottom: Spacing.md },
+    fourActionRow: { flexDirection: 'row', gap: 8, marginBottom: Spacing.md },
     btnPressed: { transform: [{ scale: 0.97 }], opacity: 0.92 },
-    actionBtnPrimary: {
-      flex: 1,
-      backgroundColor: colors.primary,
-      borderRadius: Radius.xl,
-      paddingVertical: 14,
-      paddingHorizontal: 8,
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 4,
-    },
-    actionIconCirclePrimary: {
-      width: 38,
-      height: 38,
-      borderRadius: Radius.full,
-      backgroundColor: 'rgba(255,255,255,0.88)',
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginBottom: 2,
-    },
+    actionBtnPrimary: { flex: 1, backgroundColor: colors.primary, borderRadius: Radius.xl, paddingVertical: 13, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', gap: 4 },
+    actionIconCirclePrimary: { width: 36, height: 36, borderRadius: Radius.full, backgroundColor: 'rgba(255,255,255,0.88)', alignItems: 'center', justifyContent: 'center', marginBottom: 2 },
     actionPrimaryTitle: { fontSize: 12.5, fontWeight: '800', color: colors.textInverse, includeFontPadding: false },
     actionPrimarySub: { fontSize: 9.5, fontWeight: '600', color: colors.textInverse, opacity: 0.85, includeFontPadding: false },
     actionBtnSecondary: { flex: 1, backgroundColor: colors.surface, borderRadius: Radius.xl, borderWidth: 1, borderColor: colors.borderSubtle, paddingVertical: 13, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', gap: 4 },
